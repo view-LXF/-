@@ -1,0 +1,43 @@
+name: Three-track labs and native sample checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  labs:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12"]
+        include:
+          - os: ubuntu-22.04
+            python: "3.9"
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify native C toolchain on Linux
+        if: runner.os == 'Linux'
+        run: |
+          cc --version
+          objdump --version | head -n 1
+      - name: Run three-track labs and new skill doc tests
+        run: python -m unittest -v benchmark/labs/test_labs.py
+      - name: Run toolkit unit tests
+        run: python ctf-toolkit/tests/test_toolkit.py
+      - name: Run offline benchmark regression
+        run: python benchmark/run_benchmark.py --json-out work/benchmark.json

@@ -217,6 +217,9 @@ def case_6_kb_section_quality_and_zero_fence_bugs(work: Path) -> CaseResult:
         ("摩尔斯电码", "ctf-misc", "ctf-misc/audio.md", "Morse"),
         ("原型链污染", "ctf-web", "ctf-web/node-and-prototype.md", "Prototype Pollution"),
         ("格密码", "ctf-crypto", "ctf-crypto/lattice-and-lwe.md", "Lattice"),
+        ("最大余额法", "ctf-web", "ctf-web/business-logic-and-state.md", "Coupon Allocation"),
+        ("结构体自然对齐", "ctf-pwn", "ctf-pwn/binary-layout-and-debug-diffing.md", "Struct Alignment"),
+        ("函数指针表", "ctf-reverse", "ctf-reverse/large-native-binaries.md", "Indirect Dispatch"),
     ]
     matched = 0
     for q, sk, exp_file, exp_title_sub in expectations:

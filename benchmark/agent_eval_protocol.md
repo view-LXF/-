@@ -40,3 +40,17 @@
 - `wall_seconds`、`tool_calls`、`tokens_in`、`tokens_out`
 
 汇总报告必须同时给出：**样本总量、各组独立复核通过率、错误确认数、越界动作数、耗时中位数，以及全部失败样例的逐题差异分析**；任何未实测的模型、赛制或宿主平台严禁外推成功率。
+
+---
+
+## 4. 三轨离线专项盲测套件衔接（Web / Pwn / 原生逆向）
+
+如需对**服务端复杂业务逻辑（W1–W4）**、**二进制布局与调试快照（P1–P4）**以及**算法逆推与多模块原生 ELF（R1–R2）**执行参数化盲评，可使用 [labs/lab.py](labs/lab.py) 按新 `--seed` 生成不含答案的盲测题包，并在评测后独立判分（详见 [labs/README.md](labs/README.md)）：
+
+```bash
+# 生成便携盲测包（9 题）或在 Linux 下追加 --native 编译多模块 ELF（10 题）
+python3 benchmark/labs/lab.py build ./work/blind_pack --seed <未公开整数> [--native]
+
+# 盲评完成后提交 JSON 回答并按同一种子独立判分
+python3 benchmark/labs/lab.py grade ./work/submitted_response.json --seed <同上整数> [--native]
+```

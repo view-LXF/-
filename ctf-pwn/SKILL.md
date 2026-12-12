@@ -27,7 +27,11 @@ metadata:
 | 二进制安全主题 | 专题文件 |
 | :--- | :--- |
 | **体检、glibc 环境对齐、GDB/pwntools 调试与常见坑排查** | [triage-and-env.md](triage-and-env.md) |
-| **编译保护机制（NX/Canary/PIE/RELRO/Seccomp）、内存布局与 glibc 堆内部结构** | [mitigations-and-internals.md](mitigations-and-internals.md) |
+| **二进制结构头、结构体对齐填充、符号扩展与调试快照差分** | [binary-layout-and-debug-diffing.md](binary-layout-and-debug-diffing.md) |
+| **编译保护机制（NX/Canary/PIE/RELRO/Seccomp）、内存布局与安全修补** | [mitigations-and-internals.md](mitigations-and-internals.md) |
+| **栈帧布局、ABI 调用约定、栈对齐与控制流审计** | [stack-and-calling-conventions.md](stack-and-calling-conventions.md) |
+| **格式化字符串缺陷、参数偏移实测与 GOT/FORTIFY 保护边界** | [format-string-and-got-audit.md](format-string-and-got-audit.md) |
+| **glibc `ptmalloc2` 堆分配器内部结构、Safe-Linking 与生命周期审计** | [glibc-heap-internals.md](glibc-heap-internals.md) |
 | **高阶系统结构（SROP、Seccomp 跨架构、glibc `_IO_FILE`/FSOP、Kernel+QEMU、V8/eBPF）** | [advanced-topics.md](advanced-topics.md) |
 | **多架构（ARM64/ARM32/MIPS/RISC-V）规范、QEMU 联合调试与堆诊断对照** | [multiarch-debugging.md](multiarch-debugging.md) |
 

@@ -31,6 +31,7 @@ metadata:
 | **进阶工具（VMP/Themida、BinDiff、去混淆、GDB Python/rr、Patch）** | [tools-advanced.md](tools-advanced.md)、[tools-advanced-2.md](tools-advanced-2.md) |
 | **反调试、反分析与 MBA 表达式化简** | [anti-analysis.md](anti-analysis.md)、[anti-analysis-ctf.md](anti-analysis-ctf.md)、[mba-simplification.md](mba-simplification.md) |
 | **常见二进制模式与运行时 Oracle（自定义 VM/自修改/信号链/格式串 VM）** | [patterns.md](patterns.md)、[patterns-runtime.md](patterns-runtime.md) |
+| **大型多模块原生程序分析（函数指针表/非连续分派/批量静态提取/多检查点核验）** | [large-native-binaries.md](large-native-binaries.md) |
 | **竞赛专题案例库（仅常规手段受阻时用 `search` 精准检索）** | [patterns-ctf.md](patterns-ctf.md)、[patterns-ctf-2.md](patterns-ctf-2.md)、[patterns-ctf-3.md](patterns-ctf-3.md)、[field-notes.md](field-notes.md) |
 | **语言与运行时特化（Go/Rust/Swift/C++/Python 字节码/Pyarmor/Unity/APK/Electron/Node）** | [languages.md](languages.md)、[languages-compiled.md](languages-compiled.md)、[languages-platforms.md](languages-platforms.md) |
 | **平台与硬件架构（macOS/iOS/嵌入式固件/驱动/游戏引擎/ARM64/RISC-V）** | [platforms.md](platforms.md)、[platforms-hardware.md](platforms-hardware.md) |
