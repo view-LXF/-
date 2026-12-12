@@ -11,7 +11,7 @@ metadata:
 
 # CTF Web 路由索引（精简版）
 
-> **使用纪律**：先抓一次正常请求/响应、读源码或 JS 确认信任边界，再按下方路由表精准打开或 `grep` 对应专题文件；**禁止通读或把历史冷门孤例硬套到新题上**。
+> **使用纪律**：先抓一次正常请求/响应、读源码或 JS 确认信任边界，再用 `python ../ctf-toolkit/kb_search.py "<关键词>" --skill ctf-web` 定位精确章节行号按需阅读；**禁止通读上千行大文件或硬套冷门孤例**。
 
 ## 1. 首三步侦察（先证实再展开）
 1. **映射边界**：`curl -sI <URL>` 看响应头/指纹，读前端 HTML/JS 路由、`robots.txt`、备份文件（`.git`/`.env`/`.bak`），有源码直接 `grep` 路由与危险 Sink。
@@ -35,6 +35,7 @@ metadata:
 | **认证授权（越权/IDOR/会话/密码重置/登录测试）** | [auth-and-access.md](auth-and-access.md)、[auth-and-access-2.md](auth-and-access-2.md) |
 | **JWT / JWE 与身份基础设施（OAuth/OIDC/SAML/CI）** | [auth-jwt.md](auth-jwt.md)、[auth-infra.md](auth-infra.md) |
 | **Node.js / 原型污染 / JS 沙箱逃逸（含 vm2）** | [node-and-prototype.md](node-and-prototype.md) |
+| **国内高频架构审计（ThinkPHP/Webman/PHP 原生类/Spring/Java 生态）** | [domestic-frameworks.md](domestic-frameworks.md) |
 | **常见 CVE 指纹与 Web3 合约前端** | [cves.md](cves.md)、[web3.md](web3.md) |
 | **工具集成（Playwright/Burp MCP 避坑、Requests 模板、PAT 索引、长笔记）** | [tools-mcp.md](tools-mcp.md)、[python-requests.md](python-requests.md)、[pat-reference.md](pat-reference.md)、[field-notes.md](field-notes.md) |
 

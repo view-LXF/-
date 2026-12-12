@@ -15,7 +15,7 @@ metadata:
 
 ## 1. 首三步快速分诊
 1. **文本/编码/古典类**：先运行本地工具 `../ctf-toolkit/codec_hunter.py <file>` 批量排查多层 Base/Hex/ROT/凯撒/仿射（自动校验模逆）/单字节 XOR。
-2. **RSA / 公钥参数**：用 Python 一行检查 `n.bit_length()`、`e` 大小、`sympy.factorint` 小因子、多组 `gcd(n1, n2)`、以及是否存在 `p, q` 导数或代数关系。
+2. **RSA / 公钥参数**：优先直接运行本地零依赖体检器 `../ctf-toolkit/rsa_triage.py --n <N> --e <E> --c <C>`（一键自动测低指数开方/Fermat/Wiener/Pollard p-1/小因子/共模/共因子/`p²+q²`），复杂数学题再用 `../ctf-toolkit/kb_search.py "<关键词>" --skill ctf-crypto` 精准查对应章节行号。
 3. **环境栈原则**：优先纯 Python（`pycryptodome` + `sympy` + `z3-solver` + `fpylll` + `gmpy2`）；仅在需要复杂多项式环/椭圆曲线现成库时再切入 Docker 容器内的 SageMath。
 
 ## 2. 专题参考路由表（按需读取）
@@ -31,6 +31,7 @@ metadata:
 | **后量子密码（Kyber/ML-KEM、ML-DSA、Falcon、Module-LWE）** | [post-quantum.md](post-quantum.md) |
 | **伪随机数 PRNG（MT19937/Float 恢复/LCG/V8 XorShift128+/C rand 同步）** | [prng.md](prng.md)、[prng-attacks.md](prng-attacks.md) |
 | **ZKP、Z3 约束求解与门限秘密共享（Groth16/KZG/Shamir SSS）** | [zkp-and-advanced.md](zkp-and-advanced.md) |
+| **国密算法专题（SM2 曲线与签名缺陷 / SM3 哈希 / SM4 分组魔改）** | [domestic-sm.md](domestic-sm.md) |
 | **奇异代数结构（Paillier/ElGamal/辫群/热带半环/同态/QKD）** | [exotic-crypto.md](exotic-crypto.md)、[exotic-crypto-2.md](exotic-crypto-2.md) |
 
 ## 3. 跨技能切换与反陷阱护栏

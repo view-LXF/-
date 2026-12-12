@@ -55,8 +55,8 @@ CODE_ADDR  = 0x400000
 STACK_ADDR = 0x7fff0000
 STACK_SIZE = 2 * 1024 * 1024
 
-# <!-- audit-ok --> placeholder — replace with real shellcode dump
-CODE = open("shellcode.bin", "rb").read()  # <!-- audit-ok -->
+
+CODE = open("shellcode.bin", "rb").read()
 
 mu = Uc(UC_ARCH_X86, UC_MODE_64)
 mu.mem_map(CODE_ADDR, 2 * 1024 * 1024)
@@ -189,7 +189,7 @@ from unicorn.arm_const import *
 from capstone import *
 
 CODE_ADDR = 0x10000
-CODE = open("thumb.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("thumb.bin", "rb").read()
 
 mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
 mu.mem_map(CODE_ADDR, 2 * 1024 * 1024)
@@ -223,7 +223,7 @@ from unicorn.mips_const import *
 from capstone import *
 
 CODE_ADDR = 0x400000
-CODE = open("mips.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("mips.bin", "rb").read()
 
 mu = Uc(UC_ARCH_MIPS, UC_MODE_32 + UC_MODE_LITTLE_ENDIAN)
 # Big-endian: UC_ARCH_MIPS + UC_MODE_32 + UC_MODE_BIG_ENDIAN
@@ -298,7 +298,7 @@ from unicorn.arm_const import *
 
 CODE_ADDR = 0x08000000
 MMIO_BASE = 0x40000000
-CODE = open("firmware.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("firmware.bin", "rb").read()
 
 mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
 mu.mem_map(CODE_ADDR, 2 * 1024 * 1024)
@@ -344,7 +344,7 @@ from unicorn.x86_const import *
 
 CODE_ADDR = 0x400000
 DATA_ADDR = 0x500000
-CODE = open("checker.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("checker.bin", "rb").read()
 
 mu = Uc(UC_ARCH_X86, UC_MODE_64)
 mu.mem_map(CODE_ADDR, 0x10000)
@@ -371,7 +371,7 @@ print(f"snapshot: RIP=0x{mu.reg_read(UC_X86_REG_RIP):x}")
 from unicorn import *
 from unicorn.x86_const import *
 
-# <!-- audit-ok --> placeholder — CODE from file above
+
 CODE_ADDR = 0x400000
 DATA_ADDR = 0x500000
 
@@ -433,7 +433,7 @@ from unicorn import *
 from unicorn.x86_const import *
 
 CODE_ADDR = 0x400000
-CODE = open("target.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("target.bin", "rb").read()
 
 mu = Uc(UC_ARCH_X86, UC_MODE_64)
 mu.mem_map(CODE_ADDR, 0x10000)
@@ -519,7 +519,7 @@ from unicorn import *
 from unicorn.x86_const import *
 
 CODE_ADDR = 0x400000
-CODE = open("packed.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("packed.bin", "rb").read()
 
 mu = Uc(UC_ARCH_X86, UC_MODE_64)
 mu.mem_map(CODE_ADDR, 0x10000)
@@ -595,7 +595,7 @@ from unicorn import *
 from unicorn.arm_const import *
 
 CODE_ADDR = 0x08000000
-CODE = open("firmware.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("firmware.bin", "rb").read()
 
 mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
 mu.mem_map(CODE_ADDR, 2 * 1024 * 1024)
@@ -738,7 +738,7 @@ from unicorn.x86_const import *
 import socket, struct
 
 CODE_ADDR = 0x400000
-CODE = open("target.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("target.bin", "rb").read()
 
 mu = Uc(UC_ARCH_X86, UC_MODE_64)
 mu.mem_map(CODE_ADDR, 0x10000)
@@ -884,7 +884,7 @@ from unicorn.x86_const import *
 from capstone import *
 
 CODE_ADDR = 0x401000
-CODE = open("obfuscated.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("obfuscated.bin", "rb").read()
 
 md = Cs(CS_ARCH_X86, CS_MODE_64)
 transforms = []
@@ -953,8 +953,8 @@ from unicorn.x86_const import *
 
 CODE_ADDR = 0x400000
 DATA_ADDR = 0x500000
-# <!-- audit-ok --> placeholder — replace with real dump from stager
-shellcode = open("shellcode.bin", "rb").read()  # <!-- audit-ok -->
+
+shellcode = open("shellcode.bin", "rb").read()
 
 mu = Uc(UC_ARCH_X86, UC_MODE_64)
 mu.mem_map(CODE_ADDR, 2 * 1024 * 1024)
@@ -1094,7 +1094,7 @@ from unicorn.x86_const import *
 
 CODE_ADDR = 0x400000
 DATA_ADDR = 0x500000
-CODE = open("shellcode.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("shellcode.bin", "rb").read()
 
 mu = Uc(UC_ARCH_X86, UC_MODE_64)
 mu.mem_map(CODE_ADDR, 2 * 1024 * 1024)
@@ -1137,7 +1137,7 @@ from unicorn.arm_const import *
 
 CODE_ADDR = 0x08000000
 MMIO_BASE = 0x40000000
-CODE = open("firmware.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("firmware.bin", "rb").read()
 
 mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
 mu.mem_map(CODE_ADDR, 2 * 1024 * 1024)
@@ -1187,7 +1187,7 @@ CODE_ADDR = 0x08000000
 UART_BASE = 0x40000000
 TIM2_BASE = 0x40010000
 NVIC_BASE = 0xe000e100
-CODE = open("firmware.bin", "rb").read()  # <!-- audit-ok --> placeholder
+CODE = open("firmware.bin", "rb").read()
 
 mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
 mu.mem_map(CODE_ADDR, 2 * 1024 * 1024)
