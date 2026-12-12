@@ -1,5 +1,7 @@
 # CTF Forensics - Disk and Memory Analysis
 
+> **[AI 现代工具替代护栏]** 本专题含少量历史老旧工具或桌面 GUI 提及；AI 自动化执行时请直接采用现代 CLI/Python 替代方案：`GIMP` (GUI) → 改用 Python `PIL.Image.frombytes` 脚本批量渲染。
+
 ## Table of Contents
 - [Memory Forensics (Volatility 3)](#memory-forensics-volatility-3)
 - [Disk Image Analysis](#disk-image-analysis)

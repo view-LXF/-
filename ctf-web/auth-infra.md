@@ -1,5 +1,7 @@
 # CTF Web - OAuth, SAML & Infrastructure Auth Attacks
 
+> **[AI 现代工具替代护栏]** 本专题含少量历史老旧工具或桌面 GUI 提及；AI 自动化执行时请直接采用现代 CLI/Python 替代方案：`hashpumpy` → 现代 Python 改用纯 Python `hlextend`。
+
 ## Table of Contents
 - [OAuth/OIDC Exploitation](#oauthoidc-exploitation)
   - [Open Redirect Token Theft](#open-redirect-token-theft)

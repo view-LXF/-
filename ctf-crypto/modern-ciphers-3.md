@@ -1,5 +1,7 @@
 # CTF Crypto - Modern Cipher Attacks (Part 3)
 
+> **[AI 现代工具替代护栏]** 本专题含少量历史老旧工具或桌面 GUI 提及；AI 自动化执行时请直接采用现代 CLI/Python 替代方案：`hashpumpy` → 现代 Python 改用纯 Python `hlextend`。
+
 Custom hash reversal, CRC brute-force, noisy RSA oracles, sponge collisions, CBC/padding oracle tricks, SPN recovery, AES-CFB, three-round XOR, Unicode side channels, SHA-256 basis attacks, MAC forgery, HMAC bit oracles. For Blum-Goldwasser, hash length extension, compression oracles, OFB/HMAC-CRC/DES weak keys, SRP, square attack, AES-ECB/CBC oracles, Rabin, PBKDF2, and MD5 multi-collision, see [modern-ciphers-2.md](modern-ciphers-2.md).
 
 ## Table of Contents

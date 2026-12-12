@@ -2,25 +2,28 @@
 name: ctf-crypto
 description: >-
   CTF 密码学攻击与数学求解路由索引。覆盖古典与编码、对称/流密码（AES/ChaCha/LFSR/Padding Oracle）、
-  RSA、ECC、DH、格密码与 LWE/NTRU、后量子、PRNG 与 ZKP。优先纯 Python（fpylll/sympy/z3/pycryptodome）求解，按需查阅对应专题。
+  RSA、ECC、DH、格密码与 LWE/NTRU、后量子、PRNG、ZKP 与国密 SM2/SM3/SM4。优先纯 Python 求解并强制独立代回验算。
 license: MIT
-compatibility: Antigravity / Claude Code（Python 3：pycryptodome, sympy, z3-solver, gmpy2, fpylll；SageMath 仅可选兜底）
 metadata:
-  author: Lukasz Jagiello (slimmed & hardened)
+  author: Lukasz Jagiello (hardened v5.0)
+  suite_version: "5.0"
 ---
 
-# CTF Crypto 路由索引（精简版）
+# CTF Crypto 路由索引（v5.0）
 
-> **使用纪律**：先读完整加密脚本与输出参数，用 Python 确认变量位长、模数结构与线性/同态关系；**严禁凭直觉手算模逆或直接猜算法**，先定位结构再按下方专题表精准查阅。
+> **使用纪律**：
+> 1. **区分纯编码与数值数学问题**：先通读完整加密脚本与给定参数，区分“编码/古典代换”和“代数/数论/对称密码”。
+> 2. **独立约束验算（R01 / R03）**：任何数学求解或古典变换输出均先视为**候选**，必须逐组代回原始加密公式或题面约束验算完全一致后才可确认。
+> 3. **精准切片查阅**：用 `python "$CTF_TOOLKIT/ctf_cli.py" search "<关键词>" --skill ctf-crypto` 定位精确行号区间再局部阅读。
 
 ## 1. 首三步快速分诊
-1. **文本/编码/古典类**：先运行本地工具 `../ctf-toolkit/codec_hunter.py <file>` 批量排查多层 Base/Hex/ROT/凯撒/仿射（自动校验模逆）/单字节 XOR。
-2. **RSA / 公钥参数**：优先直接运行本地零依赖体检器 `../ctf-toolkit/rsa_triage.py --n <N> --e <E> --c <C>`（一键自动测低指数开方/Fermat/Wiener/Pollard p-1/小因子/共模/共因子/`p²+q²`），复杂数学题再用 `../ctf-toolkit/kb_search.py "<关键词>" --skill ctf-crypto` 精准查对应章节行号。
-3. **环境栈原则**：优先纯 Python（`pycryptodome` + `sympy` + `z3-solver` + `fpylll` + `gmpy2`）；仅在需要复杂多项式环/椭圆曲线现成库时再切入 Docker 容器内的 SageMath。
+1. **文本 / 编码 / 古典类**：先运行 `python "$CTF_TOOLKIT/ctf_cli.py" codec <file>`（字符串直接传 `--text`），保留原文匹配与全部变换出处，古典变换候选一律需结合题面语境人工/正向复核。
+2. **RSA / 公钥参数**：先运行 `python "$CTF_TOOLKIT/ctf_cli.py" rsa --n <N> --e <E> --c <C>`（纯标准库，内置全约束独立代回验算，杜绝假阳性；成对参数如 `--e2`/`--c2` 须同时提供）。
+3. **代数与格求解栈**：优先使用宿主纯 Python 库（`pycryptodome`、`sympy`、`z3-solver`、`gmpy2`、`fpylll`）；仅当纯 Python 确实缺乏对应代数环/曲线工具且用户另备有 SageMath 环境时才考虑 Sage（默认可选参考容器不含 SageMath）。
 
-## 2. 专题参考路由表（按需读取）
+## 2. 专题参考路由表（按需切片读取）
 
-| 密码学分支 | 专题文件（先 `grep` 关键词再读区间） |
+| 密码学分支 | 专题文件 |
 | :--- | :--- |
 | **古典与历史密码（XOR/OTP/维吉尼亚/代换/文件头异或）** | [classic-ciphers.md](classic-ciphers.md)、[historical.md](historical.md) |
 | **现代对称密码与 MAC（AES ECB/CBC/CFB/OFB/GCM、Padding Oracle、ChaCha20-Poly1305、Sponge、Hash 长度扩展）** | [modern-ciphers.md](modern-ciphers.md)、[modern-ciphers-2.md](modern-ciphers-2.md)、[modern-ciphers-3.md](modern-ciphers-3.md)、[modern-ciphers-4.md](modern-ciphers-4.md) |
@@ -34,6 +37,7 @@ metadata:
 | **国密算法专题（SM2 曲线与签名缺陷 / SM3 哈希 / SM4 分组魔改）** | [domestic-sm.md](domestic-sm.md) |
 | **奇异代数结构（Paillier/ElGamal/辫群/热带半环/同态/QKD）** | [exotic-crypto.md](exotic-crypto.md)、[exotic-crypto-2.md](exotic-crypto-2.md) |
 
-## 3. 跨技能切换与反陷阱护栏
-- **魔改加密 / 私有常数 / 动态 POW**：遇到非标 S-box/魔改 TEA/AES 或靶机要求先算哈希 POW → **立即加载 `ctf-anti-ai-trap`**（并行 POW 求解 + 无先验 SMT 求解，禁止硬套标准算法）。
-- **跨方向转交**：加密逻辑藏在二进制/VM 中 → `ctf-reverse`；需先从流量/图片提取密文 → `ctf-forensics`；纯编码/奇异语言谜题 → `ctf-misc`。
+## 3. 跨技能转交、可选协作与环境说明
+- **可选外部协作（T03）**：遇到魔改非标算法或动态 POW 握手时，若本机另行安装了 `ctf-anti-ai-trap` 可选用其 POW 与 SMT 辅助脚本；未安装时直接用 Python 多进程与 Z3 独立求解。
+- **跨方向转交**：算法藏在二进制/VM 中 → `ctf-reverse`；需先从流量/图片提取密文 → `ctf-forensics`；纯编码/奇异语言谜题 → `ctf-misc`。
+- **运行环境建议**：基础工具箱 `codec`/`rsa` 仅依赖 Python 3 标准库；进阶数学求解按需安装 `pycryptodome`、`sympy`、`z3-solver`、`gmpy2`、`fpylll`。

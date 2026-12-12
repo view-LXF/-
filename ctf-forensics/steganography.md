@@ -1,5 +1,7 @@
 # CTF Forensics - Steganography
 
+> **[AI 现代工具替代护栏]** 本专题含少量历史老旧工具或桌面 GUI 提及；AI 自动化执行时请直接采用现代 CLI/Python 替代方案：`Stegsolve` (GUI) → 改用 `ctf_cli.py png --bitplanes` 或 Python `PIL` + `numpy`；`GIMP` (GUI) → 改用 Python `PIL.Image.frombytes` 脚本批量渲染。
+
 Non-image steganography techniques (PDF, SVG, terminal, text, compression, spreadsheet) and general-purpose image stego patterns (PNG structure, file overlays, GIF, autostereograms, interleaving). For image-specific steganography (JPEG DQT/F5/slack, BMP bitplane, PNG palette, pixel permutation, edge matching), see [stego-image.md](stego-image.md). For advanced techniques (FFT, SSTV, audio, video, JPEG XL), see [stego-advanced.md](stego-advanced.md) and [stego-advanced-2.md](stego-advanced-2.md).
 
 ## Table of Contents

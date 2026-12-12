@@ -1,5 +1,7 @@
 # CTF Misc - Audio Steganography and Signal Analysis
 
+> **[AI 现代工具替代护栏]** 本专题含少量历史老旧工具或桌面 GUI 提及；AI 自动化执行时请直接采用现代 CLI/Python 替代方案：`Audacity` (GUI) → 改用 `sox` / `ffmpeg` / Python `scipy.io.wavfile`；`qsstv` (GUI) → 改用无头 CLI 工具 `sstv` 或 Python FM 解调脚本。
+
 Audio steganography and signal analysis techniques for CTF challenges. Covers Morse code extraction from audio channels, spectrogram analysis, SSTV decoding, and related methods.
 
 See also: [encodings-advanced.md](encodings-advanced.md) — DTMF audio decoding with multi-tap keypad, music note interval steganography

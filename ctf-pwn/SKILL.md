@@ -2,35 +2,37 @@
 name: ctf-pwn
 description: >-
   CTF 二进制安全（Pwn）分析、调试环境对齐与漏洞审计路由索引。覆盖 ELF 保护机制（NX/Canary/PIE/RELRO/Seccomp）、
-  libc 与动态链接器对齐（patchelf/pwninit）、GDB/pwndbg/pwntools 调试规范、栈/格式化字符串/堆分配器内部机制，
-  以及二进制安全修补（ELF Patch）。当题目为 Linux ELF 交互式二进制挑战或需分析内存安全缺陷时加载。
+  libc 与动态链接器对齐（patchelf/pwninit）、GDB/pwntools 调试规范、栈/格式化字符串/堆分配器内部机制、
+  高阶系统结构（SROP/_IO_FILE/Kernel）与多架构 QEMU 联合调试。
 license: MIT
-compatibility: 建议在 Linux / WSL / 本套件配套 Docker 容器内运行（gdb, pwndbg, pwntools, patchelf, seccomp-tools, ROPgadget）
 metadata:
-  version: "1.0"
+  suite_version: "5.0"
+  skill_version: "2.0"
 ---
 
-# CTF Pwn 路由索引（精简版）
+# CTF Pwn 路由索引（v5.0）
 
-> **核心纪律**：
-> 1. **先对齐环境再调试**：题目若提供 `libc.so.6` 与 `ld-linux`，必须先用 `patchelf` / `pwninit` 对齐本地运行环境，严禁在错误 glibc 版本上测算偏移。
-> 2. **先证路径可达再构造输入**：先在 GDB 里验证崩溃点、寄存器状态与内存布局，不凭空盲猜偏移或基址。
-> 3. **区分本地附件与远程靶机**：CTF 远程二进制题的 Flag 位于服务端环境，本地仅用于搭建最小调试复现环境。
+> **核心纪律（S03）**：
+> 1. **严禁改动唯一原件 & 明确静态/执行边界**：仅要求静态识别保护位、风险函数或机制讲解时，**不运行附件**；确需对齐 libc（`patchelf`）或动态调试时，必须先将附件复制到 `./work/<task_id>/` 并仅在**获准、可丢弃的隔离环境（如独立 Linux/WSL/容器）**内运行副本。
+> 2. **先对齐环境再测算布局**：题目提供 `libc.so.6` / `ld-linux` 时必须在副本上对齐后再用 GDB 实测偏移，绝不在错误 glibc 版本上盲猜。
+> 3. **依赖缺失优雅降级**：若宿主为 Windows 或缺少 Linux 原生调试器/外部脚本，明确报告受限项，完整交付已验证的静态体检与逻辑分析证据。
 
-## 1. 首三步快速分诊
-1. **静态体检**：Windows/Linux 均可先运行本地工具 `../ctf-toolkit/binary_triage.py ./bin`（零依赖一键看架构、NX/PIE/RELRO/Canary、高危符号与全量线索字符串）；Linux 容器内配合 `file` + `checksec` + `ldd`。
-2. **定位入口与约束**：反编译关键输入与内存操作函数（结合 `ctf-reverse`），并用 `seccomp-tools dump ./bin` 检查是否存在系统调用沙箱限制。
-3. **动态基线复现**：使用 `pwntools`（`gdb.debug`）或 GDB `start` 停在入口，记录栈帧边界、缓冲长度与崩溃寄存器状态。
+## 1. 首三步快速分诊（只读起步）
+1. **静态只读体检**：运行 `python "$CTF_TOOLKIT/ctf_cli.py" elf <bin>`（零依赖查看位宽、端序、架构、PIE/NX/RELRO、真实符号表符号与分页线索串）；具备 Linux 环境时辅以 `file`、`checksec`、`ldd` 与 `seccomp-tools dump`。
+2. **定位入口与约束**：结合 `ctf-reverse` 反编译关键输入与内存生命周期函数，区分只读分析目标与交互复现目标。
+3. **隔离动态基线（仅获准执行时）**：在可丢弃隔离环境操作副本，对齐题目 libc 后用 GDB/GEF/pwndbg 验证栈帧、寄存器或堆块真实布局。
 
-## 2. 专题参考路由表（按需读取）
+## 2. 专题参考路由表（按需切片读取）
 
 | 二进制安全主题 | 专题文件 |
 | :--- | :--- |
 | **体检、glibc 环境对齐、GDB/pwntools 调试与常见坑排查** | [triage-and-env.md](triage-and-env.md) |
 | **编译保护机制（NX/Canary/PIE/RELRO/Seccomp）、内存布局与 glibc 堆内部结构** | [mitigations-and-internals.md](mitigations-and-internals.md) |
 | **高阶系统结构（SROP、Seccomp 跨架构、glibc `_IO_FILE`/FSOP、Kernel+QEMU、V8/eBPF）** | [advanced-topics.md](advanced-topics.md) |
+| **多架构（ARM64/ARM32/MIPS/RISC-V）规范、QEMU 联合调试与堆诊断对照** | [multiarch-debugging.md](multiarch-debugging.md) |
 
-## 3. 跨技能切换与反陷阱护栏
-- **反编译与复杂混淆**：需要先看懂复杂算法/结构体/反调试逻辑 → 转 `ctf-reverse`（及 IDA/Ghidra MCP）。
-- **Go 二进制协程栈保护 / 动态 POW**：遇到 Go 编译二进制传统思路触发 runtime panic，或远程要求先算哈希 POW → **立即加载 `ctf-anti-ai-trap`**（调用 `go_pwn_frame_helper.py` 与 `ctf_pow_solver.py`）。
-- **AWD 二进制修补**：攻防赛需要对 ELF 实施最小安全修补保 SLA → 结合 `awd-playbook` 里的二进制防守清单。
+## 3. 跨技能转交、可选协作与环境说明
+- **反编译与复杂混淆**：需深入还原算法或反调试逻辑 → `ctf-reverse`。
+- **可选外部协作（T03）**：遇到 Go 协程栈保护或动态 POW 握手时，若本机另行安装了 `ctf-anti-ai-trap` 可选用其辅助脚本；未安装时直接独立完成静态分析并标明受限步骤。
+- **AWD 二进制修补**：仅在明确授权的 AWD 场景下结合 `awd-playbook` 实施最小安全修补并完整自测。
+- **运行环境建议**：`ctf_cli.py elf` 纯 Python 3 离线可用；动态调试需 Linux/WSL/隔离容器内的 `gdb`/`gdb-multiarch`/`patchelf`/`pwntools`/`seccomp-tools`/`qemu-user-static`。

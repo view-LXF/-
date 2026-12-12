@@ -1,5 +1,7 @@
 # CTF Forensics - Advanced Steganography
 
+> **[AI 现代工具替代护栏]** 本专题含少量历史老旧工具或桌面 GUI 提及；AI 自动化执行时请直接采用现代 CLI/Python 替代方案：`Stegsolve` (GUI) → 改用 `ctf_cli.py png --bitplanes` 或 Python `PIL` + `numpy`；`Audacity` (GUI) → 改用 `sox` / `ffmpeg` / Python `scipy.io.wavfile`；`qsstv` (GUI) → 改用无头 CLI 工具 `sstv` 或 Python FM 解调脚本。
+
 See also: [stego-advanced-2.md](stego-advanced-2.md) for video frame techniques, JPEG XL TOC permutation, Arnold's Cat Map, SSTV FM demodulation, MJPEG steganography, EXIF/Stegano pixel patterns, PDF xref covert channels, ANSI escape code stego, and ECB image recovery.
 
 ## Table of Contents

@@ -1,12 +1,28 @@
 #!/usr/bin/env python3
-"""CTF USB HID 键鼠流量还原工具（纯标准库）：支持标准 8 字节键盘报告（含 Shift/CapsLock/退格）与鼠标位移轨迹导出。"""
+"""CTF USB HID 键盘/鼠标流量还原工具（v5.0）：
+- F01: --csv-out 接入路径冲突检查与原子写入，保护输入原件；
+- B04: 严格校验行格式与报告字节宽度，明确区分原始行、空行、有效帧与跳过帧（附行号与原因），绝不把短帧或列名混入有效帧。
+"""
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-# USB HID Keyboard Usage Table (Page 0x07): code -> (normal, shifted)
+TOOLKIT_DIR = Path(__file__).resolve().parent
+if str(TOOLKIT_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLKIT_DIR))
+
+from _common import (  # noqa: E402
+    EXIT_OK,
+    EXIT_USAGE_ERROR,
+    ToolkitError,
+    atomic_write_text,
+    emit_error,
+    validate_output_path,
+)
+
 HID_KEYS: Dict[int, Tuple[str, str]] = {
     0x04: ("a", "A"), 0x05: ("b", "B"), 0x06: ("c", "C"), 0x07: ("d", "D"),
     0x08: ("e", "E"), 0x09: ("f", "F"), 0x0A: ("g", "G"), 0x0B: ("h", "H"),
@@ -24,7 +40,6 @@ HID_KEYS: Dict[int, Tuple[str, str]] = {
     0x2D: ("-", "_"), 0x2E: ("=", "+"), 0x2F: ("[", "{"), 0x30: ("]", "}"),
     0x31: ("\\", "|"), 0x32: ("#", "~"), 0x33: (";", ":"), 0x34: ("'", '"'),
     0x35: ("`", "~"), 0x36: (",", "<"), 0x37: (".", ">"), 0x38: ("/", "?"),
-    # 小键盘数字与运算符
     0x54: ("/", "/"), 0x55: ("*", "*"), 0x56: ("-", "-"), 0x57: ("+", "+"),
     0x58: ("\n", "\n"),
     0x59: ("1", "1"), 0x5A: ("2", "2"), 0x5B: ("3", "3"), 0x5C: ("4", "4"),
@@ -32,44 +47,95 @@ HID_KEYS: Dict[int, Tuple[str, str]] = {
     0x61: ("9", "9"), 0x62: ("0", "0"), 0x63: (".", "."),
 }
 
-
-def parse_hex_lines(raw_text: str) -> List[bytes]:
-    """清洗 tshark 导出的 usb.capdata / usbhid.data（兼容冒号分隔或连续十六进制）。"""
-    packets: List[bytes] = []
-    for line in raw_text.splitlines():
-        clean = re.sub(r"[^0-9a-fA-F]", "", line)
-        if len(clean) >= 8 and len(clean) % 2 == 0:
-            packets.append(bytes.fromhex(clean))
-    return packets
+# 严格接受纯十六进制（允许冒号或空格分隔字节，拒绝任意英文列名混入）
+HEX_LINE_RE = re.compile(r"^[0-9a-fA-F]{2}(?:[:\s]?[0-9a-fA-F]{2})*$")
 
 
-def decode_keyboard(packets: List[bytes], dedupe_hold: bool = True) -> Dict[str, object]:
-    """还原 USB HID 键盘输入序列（同时输出原始键序与处理退格后的最终文本）。"""
+def parse_hid_lines(
+    raw_text: str,
+    mode: str,
+    column: Optional[int] = None,
+    has_report_id: bool = False,
+) -> Dict[str, Any]:
+    """严格逐行解析 HID 十六进制报告，返回有效帧与完整跳过原因统计。"""
+    expected_len = (9 if has_report_id else 8) if mode == "keyboard" else (5 if has_report_id else 4)
+    raw_lines = raw_text.splitlines()
+    valid_frames: List[Tuple[int, bytes]] = []
+    empty_lines = 0
+    skipped: List[Dict[str, Any]] = []
+    skip_reasons: Dict[str, int] = {}
+
+    def _skip(line_no: int, reason: str, sample: str) -> None:
+        skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
+        if len(skipped) < 30:
+            skipped.append({"line": line_no, "reason": reason, "sample": sample[:80]})
+
+    for line_no, line in enumerate(raw_lines, 1):
+        s = line.strip()
+        if not s:
+            empty_lines += 1
+            continue
+
+        field = s
+        if column is not None:
+            parts = re.split(r"[\t,]+", s)
+            if column >= len(parts):
+                _skip(line_no, "missing_column", s)
+                continue
+            field = parts[column].strip()
+
+        if not HEX_LINE_RE.fullmatch(field):
+            _skip(line_no, "invalid_hex_or_header", field)
+            continue
+
+        clean_hex = re.sub(r"[:\s]", "", field)
+        raw_bytes = bytes.fromhex(clean_hex)
+        if len(raw_bytes) != expected_len:
+            _skip(line_no, f"unexpected_width_{len(raw_bytes)}B_expected_{expected_len}B", field)
+            continue
+
+        payload = raw_bytes[1:] if has_report_id else raw_bytes
+        valid_frames.append((line_no, payload))
+
+    return {
+        "raw_lines": len(raw_lines),
+        "empty_lines": empty_lines,
+        "expected_frame_bytes": expected_len,
+        "valid_frames_count": len(valid_frames),
+        "skipped_frames_count": sum(skip_reasons.values()),
+        "skip_reason_counts": skip_reasons,
+        "skipped_samples": skipped,
+        "frames": valid_frames,
+    }
+
+
+def decode_keyboard_text(
+    raw_text: str,
+    dedupe_hold: bool = True,
+    column: Optional[int] = None,
+    has_report_id: bool = False,
+) -> Dict[str, Any]:
+    """严格解析并还原 USB HID 键盘输入序列。"""
+    parsed = parse_hid_lines(raw_text, mode="keyboard", column=column, has_report_id=has_report_id)
     caps_lock = False
     prev_state = set()
     raw_stream: List[str] = []
     edited_buf: List[str] = []
 
-    for pkt in packets:
-        if len(pkt) < 8:
-            continue
-        # 某些抓包在 8 字节前带 1 字节 Report ID，按最后 8 字节或前 8 字节处理
-        report = pkt[-8:] if len(pkt) == 9 else pkt[:8]
+    for _, report in parsed["frames"]:
         modifier = report[0]
-        shift = bool(modifier & 0x22)  # Left Shift (0x02) or Right Shift (0x20)
+        shift = bool(modifier & 0x22)
         cur_keys = [k for k in report[2:8] if k != 0]
         cur_state = {(shift, k) for k in cur_keys}
-
-        # 默认仅跳过“同一 Shift 状态 + 同一键码”的连续按住重复帧；若数据已过滤零帧可用 --no-dedupe
         new_keys = [k for k in cur_keys if (not dedupe_hold) or ((shift, k) not in prev_state)]
         prev_state = cur_state
 
         for code in new_keys:
-            if code == 0x39:  # Caps Lock
+            if code == 0x39:
                 caps_lock = not caps_lock
                 raw_stream.append("<CAPSLOCK>")
                 continue
-            if code == 0x2A:  # Backspace
+            if code == 0x2A:
                 raw_stream.append("<BS>")
                 if edited_buf:
                     edited_buf.pop()
@@ -85,20 +151,36 @@ def decode_keyboard(packets: List[bytes], dedupe_hold: bool = True) -> Dict[str,
                 raw_stream.append(f"<0x{code:02x}>")
 
     return {
+        "ok": True,
         "mode": "keyboard",
-        "packets_parsed": len(packets),
+        "raw_lines": parsed["raw_lines"],
+        "empty_lines": parsed["empty_lines"],
+        "expected_frame_bytes": parsed["expected_frame_bytes"],
+        "valid_frames": parsed["valid_frames_count"],
+        "skipped_frames": parsed["skipped_frames_count"],
+        "skip_reason_counts": parsed["skip_reason_counts"],
+        "skipped_samples": parsed["skipped_samples"],
         "raw_keystrokes": "".join(raw_stream),
         "final_text": "".join(edited_buf),
     }
 
 
-def decode_mouse(packets: List[bytes], csv_out: Path = None) -> Dict[str, object]:
-    """还原 4 字节 USB HID 鼠标相对位移，累加为 (x, y, button) 轨迹坐标。"""
+def decode_mouse_text(
+    raw_text: str,
+    csv_out: Optional[Path] = None,
+    input_path: Optional[Path] = None,
+    overwrite: bool = False,
+    column: Optional[int] = None,
+    has_report_id: bool = False,
+) -> Dict[str, Any]:
+    """严格解析 4 字节 USB HID 鼠标相对位移并可选安全原子导出轨迹 CSV。"""
+    if csv_out is not None:
+        validate_output_path(csv_out, input_paths=[input_path] if input_path else [], overwrite=overwrite)
+
+    parsed = parse_hid_lines(raw_text, mode="mouse", column=column, has_report_id=has_report_id)
     x, y = 0, 0
     points: List[Tuple[int, int, int]] = []
-    for pkt in packets:
-        if len(pkt) < 4:
-            continue
+    for _, pkt in parsed["frames"]:
         btn = pkt[0]
         dx = pkt[1] - 256 if pkt[1] >= 128 else pkt[1]
         dy = pkt[2] - 256 if pkt[2] >= 128 else pkt[2]
@@ -107,13 +189,19 @@ def decode_mouse(packets: List[bytes], csv_out: Path = None) -> Dict[str, object
         points.append((x, y, btn))
 
     if csv_out is not None:
-        csv_out.parent.mkdir(parents=True, exist_ok=True)
-        lines = ["x,y,button"] + [f"{px},{py},{b}" for px, py, b in points]
-        csv_out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        csv_content = "\n".join(["x,y,button"] + [f"{px},{py},{b}" for px, py, b in points]) + "\n"
+        atomic_write_text(csv_out, csv_content, input_paths=[input_path] if input_path else [], overwrite=overwrite)
 
     return {
+        "ok": True,
         "mode": "mouse",
-        "packets_parsed": len(packets),
+        "raw_lines": parsed["raw_lines"],
+        "empty_lines": parsed["empty_lines"],
+        "expected_frame_bytes": parsed["expected_frame_bytes"],
+        "valid_frames": parsed["valid_frames_count"],
+        "skipped_frames": parsed["skipped_frames_count"],
+        "skip_reason_counts": parsed["skip_reason_counts"],
+        "skipped_samples": parsed["skipped_samples"],
         "total_points": len(points),
         "pressed_points": sum(1 for _, _, b in points if b != 0),
         "bounds": {
@@ -126,18 +214,36 @@ def decode_mouse(packets: List[bytes], csv_out: Path = None) -> Dict[str, object
     }
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="CTF USB HID 键盘/鼠标流量还原工具")
+def main() -> int:
+    parser = argparse.ArgumentParser(description="CTF USB HID 键盘/鼠标流量还原工具（严格帧宽校验 + 安全导出）")
     parser.add_argument("input", type=Path, help="由 tshark 导出的十六进制 HID 数据文本文件")
     parser.add_argument("--mode", choices=["keyboard", "mouse"], default="keyboard", help="解析模式（默认 keyboard）")
+    parser.add_argument("--column", type=int, default=None, help="当输入为多列制表符/逗号表格时显式指定 0 起始的数据列索引")
+    parser.add_argument("--report-id", action="store_true", help="显式声明每帧前含 1 字节 Report ID（键盘 9B / 鼠标 5B）")
     parser.add_argument("--no-dedupe", action="store_true", help="关闭连续同键去重（适用于已过滤全零释放帧的数据）")
-    parser.add_argument("--csv-out", type=Path, default=None, help="mouse 模式下导出轨迹坐标 CSV 路径")
+    parser.add_argument("--csv-out", type=Path, default=None, help="mouse 模式下导出轨迹坐标 CSV 新路径")
+    parser.add_argument("--overwrite", action="store_true", help="允许覆盖已存在的非输入输出文件")
+    parser.add_argument("--debug", action="store_true", help="出错时输出堆栈信息")
     args = parser.parse_args()
 
-    packets = parse_hex_lines(args.input.read_text(encoding="utf-8", errors="ignore"))
-    result = decode_keyboard(packets, dedupe_hold=not args.no_dedupe) if args.mode == "keyboard" else decode_mouse(packets, csv_out=args.csv_out)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if not args.input.exists():
+        return emit_error(ToolkitError(f"输入文件不存在: {args.input}", "file_not_found", EXIT_USAGE_ERROR), debug=args.debug)
+    if args.input.is_dir():
+        return emit_error(ToolkitError(f"输入路径是目录而非文件: {args.input}", "usage_error", EXIT_USAGE_ERROR), debug=args.debug)
+    if args.column is not None and args.column < 0:
+        return emit_error(ToolkitError("--column 必须 >= 0", "usage_error", EXIT_USAGE_ERROR), debug=args.debug)
+
+    try:
+        raw_text = args.input.read_text(encoding="utf-8", errors="replace")
+        if args.mode == "keyboard":
+            result = decode_keyboard_text(raw_text, dedupe_hold=not args.no_dedupe, column=args.column, has_report_id=args.report_id)
+        else:
+            result = decode_mouse_text(raw_text, csv_out=args.csv_out, input_path=args.input, overwrite=args.overwrite, column=args.column, has_report_id=args.report_id)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return EXIT_OK
+    except ToolkitError as exc:
+        return emit_error(exc, debug=args.debug)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

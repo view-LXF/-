@@ -1,5 +1,7 @@
 # Advanced Reverse Engineering Tools (Part 2)
 
+> **[AI 现代工具替代护栏]** 本专题含少量历史老旧工具或桌面 GUI 提及；AI 自动化执行时请直接采用现代 CLI/Python 替代方案：`PEDA` → 改用 `GEF` 或 `pwndbg`。
+
 Advanced GDB scripting, Ghidra automation, patching frameworks, and CTF-specific GDB-driven techniques. Continuation of [tools-advanced.md](tools-advanced.md).
 
 ## Table of Contents
