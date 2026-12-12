@@ -11,12 +11,12 @@ metadata:
   version: "2.0-cleaned"
 ---
 
-# CTF Playbook（工程化实战总控版 v2.1）
+# CTF Playbook（工程化实战总控版 v3.0）
 
 > **核心主次架构（先实证，后查书）**：
-> - **执行底座**：优先使用本地零依赖诊断工具箱（`../ctf-toolkit/file_triage.py`、`codec_hunter.py`、`binary_triage.py`）与配套 Linux 容器（`../docker/`）。
+> - **执行底座**：优先使用 7 件套零依赖离线工具箱（`../ctf-toolkit/`：`file_triage.py`、`png_doctor.py`、`codec_hunter.py`、`rsa_triage.py`、`binary_triage.py`、`usb_hid_decode.py`、`kb_search.py`）与固化 Linux 容器（`../docker/`）。
 > - **前置护栏**：遇高对抗陷阱（CVE 拟态魔改、多层反代 400/403、私有 VM、动态 POW、超大 PCAP/日志、2 次报错卡壳）强制联动 **`ctf-anti-ai-trap`**（物理在环验证与剪枝）。
-> - **弹药参考书**：六大方向技能（`ctf-web`/`ctf-crypto`/`ctf-reverse`/`ctf-forensics`/`ctf-misc`/`ctf-pwn`）主索引已极致瘦身，仅用于确认大类后按关键词 `grep` 或精准读取对应专题文件，**严禁通读整库或把偏门历史孤例硬套新题**。
+> - **精准切片查书**：七大方向技能（`ctf-web`/`ctf-crypto`/`ctf-reverse`/`ctf-forensics`/`ctf-misc`/`ctf-pwn`/`ctf-ai-osint`）主索引已极致瘦身；查细节先用 `python ../ctf-toolkit/kb_search.py "<关键词>"` 获取精确章节行号再局部读取，**严禁通读整库或把偏门历史孤例硬套新题**。
 
 ---
 
@@ -40,11 +40,12 @@ metadata:
 | 题型 | 判定信号 | 首三招（按序执行） | 专项路由技能 |
 | :--- | :--- | :--- | :--- |
 | **Web（源码/在线）** | URL、HTTP 服务、源码包 | ① `curl -sI` 看响应头/指纹或读入口路由 ② 检查注释/`robots.txt`/备份文件（`.git`/`.bak`/`www.zip`） ③ 归类输入点（参数/上传/Cookie/反序列化/路由鉴权） | `ctf-web` |
-| **Crypto（编码/数学）** | 密文、参数（`n,e,c`/曲线/矩阵） | ① 编码/古典先跑 `../ctf-toolkit/codec_hunter.py`（多层剥离/仿射模逆/XOR/Unicode） ② RSA 先测位长、小指数、共模、共因子、`sympy.factorint` ③ 格/LWE/ECC 按特征直奔专题 | `ctf-crypto` |
+| **Crypto（编码/数学）** | 密文、参数（`n,e,c`/曲线/国密/矩阵） | ① 编码/古典先跑 `../ctf-toolkit/codec_hunter.py` ② RSA 直接跑 `../ctf-toolkit/rsa_triage.py`（低指数/Wiener/Fermat/Pollard/共模/`p²+q²`） ③ 国密 SM2/3/4 或格/ECC 查 `ctf-crypto` | `ctf-crypto` |
 | **Reverse（逆向）** | `.elf`/`.exe`/`.dll`/`.pyc`/`.apk`/`.wasm` | ① ELF 先跑 `../ctf-toolkit/binary_triage.py`（架构/保护/符号/全量线索串，**严禁 `head` 截断**），非 ELF 跑 `file_triage.py` ② 优先反编译伪代码（IDA/Ghidra/r2/JADX） ③ `ltrace`/`strace` 或断点 Dump 校验点 | `ctf-reverse` |
-| **Forensics（流量/磁盘/内存/隐写）** | `.pcap`/`.png`/`.jpg`/`.zip`/`.raw`/`.vmdk` | ① 先跑 `../ctf-toolkit/file_triage.py`（魔数/熵/PNG 尾部自动切分/ZIP 伪加密诊断修复） ② PNG/JPG 先查元数据与尾部再看 LSB ③ PCAP 用 `tshark -q -z io,phs` 与 `--export-objects`（超大文件交 `ctf-anti-ai-trap` 流式降维） | `ctf-forensics` |
+| **Forensics（流量/磁盘/内存/隐写）** | `.pcap`/`.png`/`.jpg`/`.zip`/`.raw`/`.vmdk` | ① 先跑 `file_triage.py`（魔数/熵/尾部切分/ZIP 伪加密），PNG 再跑 `png_doctor.py`（宽高 CRC 爆破/Chunk/位平面） ② USB HID 流量用 `usb_hid_decode.py` ③ PCAP 用 `tshark`（超大文件交 `ctf-anti-ai-trap` 流式降维） | `ctf-forensics` |
 | **Misc（杂项/沙箱/信号）** | PyJail/BashJail/音频/二维码/游戏/混合题 | ① 文件跑 `file_triage.py`，文本跑 `codec_hunter.py` ② 按特征直奔 Jail/音频/DNS/游戏/提权专题 ③ CTFd 平台无浏览器交互用 `ctf-misc/ctfd-navigation.md` | `ctf-misc` |
-| **Pwn（二进制安全）** | ELF + 远程交互 `nc host port` | ① 先跑 `../ctf-toolkit/binary_triage.py` + `seccomp-tools dump` ② 题目带 `libc.so.6` 先用 `patchelf`/`pwninit` 对齐环境 ③ GDB/pwndbg 实测栈帧/堆布局与保护位 | `ctf-pwn` |
+| **Pwn（二进制安全）** | ELF + 远程交互 `nc host port` | ① 先跑 `../ctf-toolkit/binary_triage.py` + `seccomp-tools dump` ② 题目带 `libc.so.6` 先用 `patchelf`/`pwninit` 对齐环境 ③ GDB/GEF/pwndbg 实测栈帧/堆布局与保护位 | `ctf-pwn` |
+| **AI / OSINT / Mobile** | LLM 对话、`.pt`/`.pkl` 模型、地理溯源、APK/Flutter/小程序 | ① 模型先用 `pickletools.dis` 静态检查（不直接 `torch.load`） ② 图片先跑 `file_triage.py` + `exiftool` ③ Flutter/小程序/APK 按载体解包 | `ctf-ai-osint` |
 | **AWD（攻防赛）** | 同源环境、定时刷新 Flag、防守加固 | ① 备份源码与数据库 ② 排查预置风险与改密 ③ 最小 diff 修复并部署监控与测试验证 | `awd-playbook` |
 | **高对抗陷阱** | CVE 魔改打不通、多层反代 400/403、私有 VM、动态 POW、超大 PCAP/日志、卡壳死循环 | 立即切换物理差分审计、逐跳头检测、流式降维或并行 POW 求解 | `ctf-anti-ai-trap`（若已安装） |
 
@@ -88,15 +89,20 @@ metadata:
 
 ---
 
-## 4. Mobile / Web3 轻量兜底流程
+## 4. 老旧工具与人工 GUI → AI 可执行现代替代对照表
 
-当题目落入以下方向且未额外安装独立专项技能时，按本节执行（Pwn 题直接路由至 `ctf-pwn`）：
+底层历史专题文档中偶见早期工具或桌面 GUI 建议，**AI 执行时一律自动转换为以下现代 CLI / Python 方案，绝不卡在装老包或假装点 GUI**：
 
-- **Mobile（`.apk` / `.dex`）**：
-  1. APK 本质是 ZIP：先跑 `../ctf-toolkit/file_triage.py` 或解压查看 `AndroidManifest.xml`、`assets/`、`res/`、`classes.dex`、`lib/*.so`。
-  2. 优先用 `jadx` / `apktool`（或 JADX MCP）看 Java/Kotlin 逻辑；原生 `lib/*.so` 转交 `ctf-reverse`。
-- **Web3 / Blockchain（`.sol`）**：
-  - 重点审查权限控制（`tx.origin`、缺少 `onlyOwner`）、重入（外部 `call` 先于状态更新）、存储槽冲突（`delegatecall`）、闪电贷与签名重放，详见 [../ctf-web/web3.md](../ctf-web/web3.md)。
+| 旧文档提及的工具 | 为什么不能照搬 | AI 现代可执行替代方案 |
+| :--- | :--- | :--- |
+| `uncompyle6` | Python 3.9+ 字节码基本报错 | `pycdc` / Python 标准库 `dis.dis(marshal.loads(...))` |
+| `hashpumpy` | 现代 Python 编译依赖极易失败 | 纯 Python `hlextend` 或手写 Merkle–Damgård 状态延续 |
+| `PadBuster` / `PEDA` / `python2` | 年久失修或已淘汰 | Python 3 自写状态机 / `GEF` 或 `pwndbg` / 全量 Python 3 |
+| `Stegsolve`（GUI） | AI 无法点桌面窗口翻位平面 | `../ctf-toolkit/png_doctor.py --bitplanes` 或 Python `PIL` + `numpy` |
+| `Audacity` / `qsstv`（GUI） | 音频桌面软件无法无头操作 | `sox audio.wav -n spectrogram`、`sox in.wav out.wav reverse`、`ffmpeg`、`scipy.io.wavfile` |
+| `GIMP` / `010 Editor`（GUI） | 无法靠肉眼拖分辨率/看模板 | Python `PIL.Image.frombytes("RGB", (w, h), raw)` + `struct.unpack` / `xxd` |
+| `Wireshark`（GUI） | 交互式桌面抓包软件 | `tshark -r` / `scapy` / `../ctf-toolkit/usb_hid_decode.py` |
+| `exiftool`（Ubuntu apt 包名） | Ubuntu 源无此包名 | 安装 `libimage-exiftool-perl`（已在 `../docker/Dockerfile` 固化） |
 
 ---
 

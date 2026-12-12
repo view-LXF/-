@@ -187,7 +187,7 @@ d = webdriver.Chrome()
 d.get(URL); d.execute_script("document.body.style.zoom='450%'")
 img = Image.open(io.BytesIO(d.get_screenshot_as_png()))
 expr = pytesseract.image_to_string(img).replace('x','*').replace('{','(').replace('}',')')
-d.execute_script(f"document.getElementsByName('answer')[0].value={eval(expr)}")  # <!-- audit-ok -->
+d.execute_script(f"document.getElementsByName('answer')[0].value={eval(expr)}")
 d.find_element(By.TAG_NAME, 'form').submit()
 ```
 

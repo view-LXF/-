@@ -28,6 +28,7 @@ metadata:
 | :--- | :--- |
 | **体检、glibc 环境对齐、GDB/pwntools 调试与常见坑排查** | [triage-and-env.md](triage-and-env.md) |
 | **编译保护机制（NX/Canary/PIE/RELRO/Seccomp）、内存布局与 glibc 堆内部结构** | [mitigations-and-internals.md](mitigations-and-internals.md) |
+| **高阶系统结构（SROP、Seccomp 跨架构、glibc `_IO_FILE`/FSOP、Kernel+QEMU、V8/eBPF）** | [advanced-topics.md](advanced-topics.md) |
 
 ## 3. 跨技能切换与反陷阱护栏
 - **反编译与复杂混淆**：需要先看懂复杂算法/结构体/反调试逻辑 → 转 `ctf-reverse`（及 IDA/Ghidra MCP）。

@@ -2,7 +2,7 @@
 Sync `requests.Session` + `ThreadPoolExecutor` (30 workers) + `httpx` async (100+ rps).
 Wordlists from `pat-reference.md` / `PayloadsAllTheThings`. 4 Intruder attack types,
 14-rule processing chain, grep, throttle, Collaborator OOB, generator/yield feeds.
-> All URLs use `https://example.com` placeholders. Every fence is `<!-- audit-ok -->` and uses `urllib.parse.quote`.
+> All URLs use `https://example.com` placeholders. Every fence is  and uses `urllib.parse.quote`.
 ---
 ## 1. When to Use — Intruder vs Repeater Workflow
 Repeater = truth, Intruder = scale. Never fuzz before a clean baseline.
@@ -17,7 +17,6 @@ Rule: one good `sess.get` baseline before any Intruder run.
 ---
 ## 2. Setup — Session Scaffold, Proxy, Verify
 One `Session` per thread. Centralize UA, proxy, verify, timeout. The processing chain runs before `sess.get`.
-<!-- audit-ok -->
 ```python
 import requests
 import urllib.parse
@@ -37,7 +36,6 @@ def post(url, **kw):
 ---
 ## 3. Intruder — Sync Baseline (Correct Before Fast)
 Validates logic, grep, and hit detection before scaling. Processing chain wraps payloads before `quote`.
-<!-- audit-ok -->
 ```python
 import requests
 import urllib.parse
@@ -62,7 +60,6 @@ def intruder_sync(url_template, payloads, grep_hit="flag{"):
 ---
 ## 4. Intruder — ThreadPoolExecutor (30 Workers, Per-Thread Session)
 `Session` is not thread-safe — create one per worker. Use `as_completed` + `flag{` / error / status `!=200/404` hit.
-<!-- audit-ok -->
 ```python
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
@@ -92,7 +89,6 @@ def intruder_threaded(url_template, payload_iter, threads=30, grep_hit="flag{"):
 ---
 ## 5. Intruder — httpx Async (100 Concurrency, Limits, Semaphore)
 For large PAT/raft wordlists. `Limits(max_connections, max_keepalive)` + `Semaphore` + `gather`.
-<!-- audit-ok -->
 ```python
 import asyncio
 import httpx
@@ -121,7 +117,6 @@ async def intruder_async(url_template, payload_iter, concurrency=100, grep_hit="
 ---
 ## 6. Payload Deploy — PAT Loader (load_pat, Cap 200)
 Search `ctf-web/payloads/PayloadsAllTheThings` → `~/.ctf-tools` fallback. Capped 200 for demo. Processing chain wraps PAT output before `quote`.
-<!-- audit-ok -->
 ```python
 from pathlib import Path
 import urllib.parse
@@ -151,7 +146,6 @@ def load_pat_urls(category, url_template, cap=200):
 ---
 ## 7. Generator/Yield Feeds — wordlist_stream, pat_stream, blind_sqli, discovery, Dispatchers
 Streaming via `yield` + `rglob` avoids OOM on `raft-large`. `zip` for pitchfork, `product` for cluster. Includes `cluster_product` and sniper/pitchfork dispatchers. The processing chain consumes feed output.
-<!-- audit-ok -->
 ```python
 from pathlib import Path
 import itertools
@@ -192,7 +186,6 @@ def discovery_feed(base_with_FUZZ, words_path, exts=("", ".php", ".bak", ".txt")
 def cluster_product(*sets, cap=50000):
     yield from itertools.islice(itertools.product(*sets), cap)
 ```
-<!-- audit-ok -->
 ```python
 import itertools
 import urllib.parse
@@ -240,7 +233,6 @@ def intruder_from_feed(url_template, feed_gen, threads=30):
 ```
 ---
 ## 8. Processing Chain — 14 Rules + Final URL-Encode
-<!-- audit-ok -->
 ```python
 import base64
 import hashlib
@@ -294,7 +286,6 @@ def process_payload(p, rules):
 ---
 ## 9. Grep — Match / Extract / Payloads Helpers
 Match via `len(re.findall)`, extract via `re.search` group1, payloads via `count`.
-<!-- audit-ok -->
 ```python
 import re
 def grep_match(resp_text, patterns, is_regex=False, case=False):
@@ -324,7 +315,6 @@ def grep_payload_reflected(resp_text, payload, case=True):
 ---
 ## 10. Throttle — Delay/Jitter, 429 Retry-After, UA Rotation
 Resource-pool parity: cap concurrency, delay + jitter, respect `Retry-After`, rotate UA.
-<!-- audit-ok -->
 ```python
 import time
 import random
@@ -358,7 +348,6 @@ def send_with_throttle(sess, url, delay_ms=0, jitter_ms=0, retries=2, pause_ms=2
 ---
 ## 11. Header/Param Spray, Cookie/JWT, Proxy (Burp 127.0.0.1:8080)
 Carry `sess.cookies` / JWT, spray headers via pitchfork, route through Burp.
-<!-- audit-ok -->
 ```python
 import requests
 import urllib.parse
@@ -387,7 +376,6 @@ def spray_params(base_with_FUZZ, payloads):
 ---
 ## 12. Collaborator vs Interactsh Fallback Poll
 Generate `uuid` subdomains, inject via Intruder, poll every 60s.
-<!-- audit-ok -->
 ```python
 import uuid
 import requests
@@ -416,7 +404,6 @@ def interactsh_fallback_poll(interact_url):
 ---
 ## 13. Rate-Limit / Backoff & Error Handling (Retries)
 Mirrors Burp error handling: retries, pause, `Retry-After`, exponential backoff.
-<!-- audit-ok -->
 ```python
 import time
 import random
@@ -446,7 +433,6 @@ Combine with processing chain `skip` rule to drop malformed payloads early.
 ---
 ## 14. Proxy, Redirects, Timeouts & Putting It Together
 End-to-end: generator feed → processing chain → ThreadPool → grep via `https://example.com`.
-<!-- audit-ok -->
 ```python
 import requests
 import urllib.parse
