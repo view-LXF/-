@@ -193,11 +193,19 @@ def _solve_r1(q: dict) -> dict:
 
 
 def _norm_reg(token: str) -> str:
-    """将常见 x86-64 32/64 位通用寄存器名归一化到 32 位槽名。"""
-    t = token.strip().lstrip("%")
+    """将常见 x86-64 8/16/32/64 位通用寄存器名归一化到 32 位槽名。"""
+    t = token.strip().lstrip("%").lower()
+    short_map = {
+        "al": "eax", "ax": "eax", "bl": "ebx", "bx": "ebx",
+        "cl": "ecx", "cx": "ecx", "dl": "edx", "dx": "edx",
+        "sil": "esi", "si": "esi", "dil": "edi", "di": "edi",
+        "bpl": "ebp", "bp": "ebp", "spl": "esp", "sp": "esp",
+    }
+    if t in short_map:
+        return short_map[t]
     if t.startswith("r") and len(t) == 3 and t[1:] in ("ax", "bx", "cx", "dx", "si", "di", "bp", "sp"):
         return "e" + t[1:]
-    if t.startswith("r") and t.endswith("d") and t[1:-1].isdigit():
+    if t.startswith("r") and t[-1:] in ("d", "w", "b") and t[1:-1].isdigit():
         return t[:-1]
     return t
 
@@ -207,9 +215,20 @@ def _parse_int(token: str) -> int:
     return int(s, 0) & MASK32
 
 
+_X86_PREFIXES = {
+    "rep", "repz", "repe", "repne", "repnz", "bnd", "notrack",
+    "data16", "addr32", "lock", "cs", "ds", "es", "fs", "gs", "ss",
+}
+
+
 def _eval_x86_32_func(asm_lines: list, arg0: int) -> int:
-    """精简 x86-64 32 位纯算术反汇编求值器，用于无执行静态还原 loom.txt 中的阶段函数。"""
-    regs = {"edi": arg0 & MASK32, "eax": 0, "ecx": 0, "edx": 0, "esi": 0}
+    """稳健 x86-64 32 位纯算术反汇编求值器，兼容 GCC/Clang 各优化档位与 BMI2 指令。"""
+    regs = {
+        "eax": 0, "ebx": 0, "ecx": 0, "edx": 0,
+        "esi": 0, "edi": arg0 & MASK32, "ebp": 0, "esp": 0,
+        "r8": 0, "r9": 0, "r10": 0, "r11": 0,
+        "r12": 0, "r13": 0, "r14": 0, "r15": 0,
+    }
 
     def read_op(op: str) -> int:
         op = op.strip()
@@ -221,21 +240,27 @@ def _eval_x86_32_func(asm_lines: list, arg0: int) -> int:
         parts = raw.split("\t")
         if len(parts) < 3:
             continue
-        inst = parts[2].split("#", 1)[0].strip()
-        if not inst or inst.startswith(("nop", "endbr", "cs nop", "data16")) or re.match(r"^xchg\s+%ax,%ax$", inst):
+        inst = re.sub(r"\s*<[^>]+>\s*$", "", parts[2].split("#", 1)[0]).strip()
+        while inst:
+            head = inst.split(None, 1)
+            if head[0] in _X86_PREFIXES or head[0].startswith("rex"):
+                inst = head[1].strip() if len(head) > 1 else ""
+            else:
+                break
+        if not inst or inst.startswith(("nop", "endbr")) or re.match(r"^xchg\s+%ax,\s*%ax$", inst):
             continue
         if inst.startswith("ret"):
             break
         m = re.match(r"^([a-z0-9]+)(?:\s+(.*))?$", inst)
         if not m:
-            raise ValueError(f"unparsed asm line: {inst}")
+            raise ValueError(f"unparsed asm line: {inst}\n" + "\n".join(asm_lines[:12]))
         mnem, ops_str = m.group(1), (m.group(2) or "").strip()
 
-        if mnem == "lea":
-            # 处理类似 lea 0x10(%rax,%rdi,2),%eax 或 lea -0x123(%rax),%eax
+        if mnem in ("lea", "leal", "leaq"):
+            # 处理如 lea 0x10(%rax,%rdi,2),%eax、lea -0x123(%rax),%eax、lea (,%rdi,4),%edx
             m_lea = re.match(r"^([^,(]*)\(([^)]+)\)\s*,\s*(%\w+)$", ops_str)
             if not m_lea:
-                raise ValueError(f"unsupported lea: {inst}")
+                raise ValueError(f"unsupported lea: {inst}\n" + "\n".join(asm_lines[:12]))
             disp = int(m_lea.group(1), 0) if m_lea.group(1).strip() else 0
             mem_parts = [p.strip() for p in m_lea.group(2).split(",")]
             val = disp
@@ -248,28 +273,61 @@ def _eval_x86_32_func(asm_lines: list, arg0: int) -> int:
             continue
 
         ops = [o.strip() for o in ops_str.split(",")] if ops_str else []
-        if mnem in ("mov", "movl"):
+        if mnem in ("mov", "movl", "movq", "movabs", "movslq"):
             regs[_norm_reg(ops[1])] = read_op(ops[0]) & MASK32
-        elif mnem in ("add", "addl"):
+        elif mnem in ("movzbl", "movzbq"):
+            regs[_norm_reg(ops[1])] = read_op(ops[0]) & 0xFF
+        elif mnem in ("movzwl", "movzwq"):
+            regs[_norm_reg(ops[1])] = read_op(ops[0]) & 0xFFFF
+        elif mnem in ("movsbl", "movsbq"):
+            v = read_op(ops[0]) & 0xFF
+            regs[_norm_reg(ops[1])] = (v - 256 if v >= 128 else v) & MASK32
+        elif mnem in ("movswl", "movswq"):
+            v = read_op(ops[0]) & 0xFFFF
+            regs[_norm_reg(ops[1])] = (v - 65536 if v >= 32768 else v) & MASK32
+        elif mnem in ("cltq", "cdqe"):
+            continue
+        elif mnem in ("xchg", "xchgl", "xchgq"):
+            r1, r2 = _norm_reg(ops[0]), _norm_reg(ops[1])
+            regs[r1], regs[r2] = regs[r2], regs[r1]
+        elif mnem in ("add", "addl", "addq"):
             dst = _norm_reg(ops[1])
             regs[dst] = (regs[dst] + read_op(ops[0])) & MASK32
-        elif mnem in ("sub", "subl"):
+        elif mnem in ("sub", "subl", "subq"):
             dst = _norm_reg(ops[1])
             regs[dst] = (regs[dst] - read_op(ops[0])) & MASK32
-        elif mnem in ("xor", "xorl"):
+        elif mnem in ("inc", "incl", "incq"):
+            dst = _norm_reg(ops[0])
+            regs[dst] = (regs[dst] + 1) & MASK32
+        elif mnem in ("dec", "decl", "decq"):
+            dst = _norm_reg(ops[0])
+            regs[dst] = (regs[dst] - 1) & MASK32
+        elif mnem in ("xor", "xorl", "xorq"):
             dst = _norm_reg(ops[1])
             regs[dst] = (regs[dst] ^ read_op(ops[0])) & MASK32
-        elif mnem in ("neg", "negl"):
+        elif mnem in ("and", "andl", "andq"):
+            dst = _norm_reg(ops[1])
+            regs[dst] = (regs[dst] & read_op(ops[0])) & MASK32
+        elif mnem in ("or", "orl", "orq"):
+            dst = _norm_reg(ops[1])
+            regs[dst] = (regs[dst] | read_op(ops[0])) & MASK32
+        elif mnem in ("not", "notl", "notq"):
+            dst = _norm_reg(ops[0])
+            regs[dst] = (~regs[dst]) & MASK32
+        elif mnem in ("neg", "negl", "negq"):
             dst = _norm_reg(ops[0])
             regs[dst] = (-regs[dst]) & MASK32
-        elif mnem in ("imul", "imull"):
+        elif mnem in ("bswap", "bswapl"):
+            dst = _norm_reg(ops[0])
+            regs[dst] = int.from_bytes(regs[dst].to_bytes(4, "big"), "little")
+        elif mnem in ("imul", "imull", "imulq"):
             if len(ops) == 3:
                 regs[_norm_reg(ops[2])] = (read_op(ops[1]) * read_op(ops[0])) & MASK32
             elif len(ops) == 2:
                 dst = _norm_reg(ops[1])
                 regs[dst] = (regs[dst] * read_op(ops[0])) & MASK32
             else:
-                raise AssertionError(f"unsupported imul: {inst}")
+                raise ValueError(f"unsupported imul: {inst}\n" + "\n".join(asm_lines[:12]))
         elif mnem in ("shl", "shll", "sal", "sall"):
             shift = (read_op(ops[0]) if len(ops) == 2 else 1) & 31
             dst = _norm_reg(ops[-1])
@@ -278,6 +336,12 @@ def _eval_x86_32_func(asm_lines: list, arg0: int) -> int:
             shift = (read_op(ops[0]) if len(ops) == 2 else 1) & 31
             dst = _norm_reg(ops[-1])
             regs[dst] = (regs[dst] >> shift) & MASK32
+        elif mnem in ("sar", "sarl"):
+            shift = (read_op(ops[0]) if len(ops) == 2 else 1) & 31
+            dst = _norm_reg(ops[-1])
+            v = regs[dst]
+            sv = v - (1 << 32) if v >= (1 << 31) else v
+            regs[dst] = (sv >> shift) & MASK32
         elif mnem in ("rol", "roll"):
             shift = (read_op(ops[0]) if len(ops) == 2 else 1) & 31
             dst = _norm_reg(ops[-1])
@@ -288,8 +352,28 @@ def _eval_x86_32_func(asm_lines: list, arg0: int) -> int:
             dst = _norm_reg(ops[-1])
             v = regs[dst]
             regs[dst] = ((v >> shift) | (v << (32 - shift))) & MASK32 if shift else v
+        elif mnem in ("rorx", "rorxl"):
+            shift = read_op(ops[0]) & 31
+            v = read_op(ops[1]) & MASK32
+            regs[_norm_reg(ops[2])] = ((v >> shift) | (v << (32 - shift))) & MASK32 if shift else v
+        elif mnem in ("shlx", "shlxl"):
+            shift = read_op(ops[0]) & 31
+            regs[_norm_reg(ops[2])] = (read_op(ops[1]) << shift) & MASK32
+        elif mnem in ("shrx", "shrxl"):
+            shift = read_op(ops[0]) & 31
+            regs[_norm_reg(ops[2])] = (read_op(ops[1]) >> shift) & MASK32
+        elif mnem in ("shld", "shldl"):
+            shift = read_op(ops[0]) & 31
+            src = read_op(ops[1]) & MASK32
+            dst = _norm_reg(ops[2])
+            regs[dst] = (((regs[dst] << shift) | (src >> (32 - shift))) & MASK32) if shift else regs[dst]
+        elif mnem in ("shrd", "shrdl"):
+            shift = read_op(ops[0]) & 31
+            src = read_op(ops[1]) & MASK32
+            dst = _norm_reg(ops[2])
+            regs[dst] = (((regs[dst] >> shift) | (src << (32 - shift))) & MASK32) if shift else regs[dst]
         else:
-            raise AssertionError(f"unsupported instruction in static evaluator: {inst}")
+            raise ValueError(f"unsupported instruction in static evaluator: {inst}\n" + "\n".join(asm_lines[:12]))
     return regs["eax"]
 
 

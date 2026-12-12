@@ -136,11 +136,11 @@ class TestRealisticBenchmarks(unittest.TestCase):
         pwn_dir = REALISTIC_DIR / "pwn_targets"
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
-            # 1. 全保护配置（PIE + Canary + NX + Full RELRO）
+            # 1. 全保护配置（PIE + Canary + NX + Full RELRO），显式关闭 FORTIFY 保证跨发行版符号名确定
             hardened_bin = t / "stack_audit"
             subprocess.run(
                 [
-                    cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                    cc, "-std=c11", "-O1", "-U_FORTIFY_SOURCE", "-Wall", "-Wextra", "-Werror",
                     "-fstack-protector-all", "-fPIE", "-pie",
                     "-Wl,-z,relro,-z,now", "-Wl,-z,noexecstack",
                     str(pwn_dir / "stack_audit.c"), "-o", str(hardened_bin),
@@ -157,13 +157,31 @@ class TestRealisticBenchmarks(unittest.TestCase):
             self.assertTrue(rep1["elf"]["mitigations"]["NX"])
             self.assertEqual(rep1["elf"]["mitigations"]["RELRO"], "Full RELRO")
             self.assertTrue(rep1["elf"]["mitigations"]["Canary_verified_symbol"])
+            self.assertIn("__stack_chk_fail", rep1["interesting_symbols"])
             self.assertIn("printf", rep1["interesting_symbols"])
+
+            # 1b. 开启 _FORTIFY_SOURCE=2 对照：即使 printf 替换为 __printf_chk，保护位与 Canary 符号仍精准识别
+            fortified_bin = t / "stack_audit_fortified"
+            subprocess.run(
+                [
+                    cc, "-std=c11", "-O1", "-D_FORTIFY_SOURCE=2", "-Wall", "-Wextra", "-Werror",
+                    "-fstack-protector-all", "-fPIE", "-pie",
+                    "-Wl,-z,relro,-z,now", "-Wl,-z,noexecstack",
+                    str(pwn_dir / "stack_audit.c"), "-o", str(fortified_bin),
+                ],
+                check=True, timeout=60,
+            )
+            rep1f = binary_triage.triage_binary(fortified_bin)
+            self.assertTrue(rep1f["elf"]["mitigations"]["PIE"])
+            self.assertEqual(rep1f["elf"]["mitigations"]["RELRO"], "Full RELRO")
+            self.assertTrue(rep1f["elf"]["mitigations"]["Canary_verified_symbol"])
+            self.assertIn("__stack_chk_fail", rep1f["interesting_symbols"])
 
             # 2. 弱保护对照配置（No-PIE + Partial RELRO + 堆符号 malloc/free）
             heap_bin = t / "heap_menu_audit"
             subprocess.run(
                 [
-                    cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                    cc, "-std=c11", "-O1", "-U_FORTIFY_SOURCE", "-Wall", "-Wextra", "-Werror",
                     "-fno-stack-protector", "-fno-pie", "-no-pie",
                     "-Wl,-z,relro,-z,lazy", "-Wl,-z,noexecstack",
                     str(pwn_dir / "heap_menu_audit.c"), "-o", str(heap_bin),
