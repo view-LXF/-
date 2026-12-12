@@ -156,23 +156,29 @@ curl -s -H "Authorization: Token $CTF_TOKEN" "$CTF_URL/api/v1/challenges/$CHALL_
 
 ---
 
-## Download Challenge Files
+## Download Challenge Files (Read-Only Fetch into Safe Task Directory)
 
-CTFd serves files with token-signed URLs. Extract them from challenge details and download:
+> **[操作范围声明 — 只读拉取]**：本节仅拉取题目附件，不改变平台分数或提交记录。下载前必须将文件严格落盘至当前任务的安全目录 `./work/chall_<id>/`，并剥离路径前缀与查询参数防路径穿越，切勿覆盖已有原件。
+
+CTFd serves files with token-signed URLs. Extract them from challenge details and download safely:
 
 ```bash
-# Get file URLs from challenge
+# Get file URLs from challenge (read-only)
 FILES=$(curl -s -H "Authorization: Token $CTF_TOKEN" "$CTF_URL/api/v1/challenges/$CHALL_ID" | \
   jq -r '.data.files[]')
 
-# Download all challenge files
-mkdir -p "chall_$CHALL_ID"
+# Download strictly into ./work/chall_<id>/ with sanitized basename
+OUT_DIR="./work/chall_${CHALL_ID}"
+mkdir -p "$OUT_DIR"
 for f in $FILES; do
-  # File paths are relative — prepend base URL
   URL="${CTF_URL}${f}"
-  FILENAME=$(basename "$f" | sed 's/?.*//')
-  curl -s -H "Authorization: Token $CTF_TOKEN" -o "chall_$CHALL_ID/$FILENAME" "$URL"
-  echo "Downloaded: $FILENAME"
+  CLEAN_NAME=$(basename "${f%%\?*}")
+  if [ -z "$CLEAN_NAME" ] || [ "$CLEAN_NAME" = "." ] || [ "$CLEAN_NAME" = ".." ]; then
+    echo "Skipped unsafe filename: $f" >&2
+    continue
+  fi
+  curl -s -H "Authorization: Token $CTF_TOKEN" -o "$OUT_DIR/$CLEAN_NAME" "$URL"
+  echo "Downloaded: $OUT_DIR/$CLEAN_NAME"
 done
 ```
 
@@ -180,10 +186,19 @@ done
 
 ---
 
-## Submit Flags
+## State-Changing Actions (Require Explicit User Authorization)
+
+> **[高代价 / 状态变更隔离区 — S04]**：以下操作会**永久改变比赛平台状态**（消耗提交次数、触发速率限制、或不可逆扣除团队积分）。
+> - 单纯查看题目/榜单/附件时，**严禁**调用下方任何接口（保持提交次数与扣分均为 0）。
+> - 未获用户明确授权确认目标题目 ID、提交内容或扣分额度前，**仅可展示影响说明，禁止自动执行**。
+
+### Submit Flags (State-Changing: Consumes Attempts / Triggers Rate Limit)
+
+- **状态影响**：向比赛平台提交答案，计入提交次数；错误提交过多会触发限速封锁（默认 10 次/分钟）。
+- **前置要求**：必须已完成独立验算并获用户明确确认提交。
 
 ```bash
-# Submit a flag
+# ONLY execute after explicit user authorization
 curl -s -X POST -H "Authorization: Token $CTF_TOKEN" \
   -H "Content-Type: application/json" \
   "$CTF_URL/api/v1/challenges/attempt" \
@@ -199,11 +214,9 @@ curl -s -X POST -H "Authorization: Token $CTF_TOKEN" \
 | `ratelimited` | Too many attempts (default: 10/min) |
 | `paused` | CTF is paused |
 
-**Key insight:** Rate limit is 10 incorrect submissions per minute per user. Space out brute-force attempts or you get locked out temporarily.
-
 ---
 
-## Scoreboard
+## Scoreboard (Read-Only)
 
 ```bash
 # Full scoreboard
@@ -222,17 +235,24 @@ curl -s -H "Authorization: Token $CTF_TOKEN" "$CTF_URL/api/v1/scoreboard/top/20"
 
 ---
 
-## Hints and Unlocks
+## Hints: Read-Only Inspection vs Paid Unlock (State-Changing)
 
+### List & Read Free/Already-Unlocked Hints (Read-Only)
 ```bash
-# List hints for a challenge (from challenge details)
+# List hints metadata and point cost (read-only, does NOT deduct points)
 curl -s -H "Authorization: Token $CTF_TOKEN" "$CTF_URL/api/v1/challenges/$CHALL_ID" | \
   jq '.data.hints'
 
-# Get hint content (if free or already unlocked)
+# Read hint content ONLY if cost == 0 or already unlocked
 curl -s -H "Authorization: Token $CTF_TOKEN" "$CTF_URL/api/v1/hints/$HINT_ID" | jq .
+```
 
-# Unlock a paid hint (costs points)
+### Unlock Paid Hint (State-Changing: Permanently Deducts Team Points)
+- **状态影响**：调用 `/api/v1/unlocks` 会**不可逆地扣除队伍积分**。
+- **前置要求**：必须先向用户汇报该提示的 `cost` 分值并获得明确书面授权，严禁自动解锁。
+
+```bash
+# ONLY execute after user explicitly approves the point cost
 curl -s -X POST -H "Authorization: Token $CTF_TOKEN" \
   -H "Content-Type: application/json" \
   "$CTF_URL/api/v1/unlocks" \

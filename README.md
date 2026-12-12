@@ -1,71 +1,110 @@
-# CTF-Agent-skills（Antigravity 本机原生配置完备版 v4.0）
+# CTF-Agent-skills（本机原生配置加固版 v5.0）
 
-专为直接装入本机 **Antigravity**（`~/.gemini/config/skills/`）或 **Claude Code** 打造的全方向 CTF 实战技能库 + 零依赖本地工具箱，无需在 Docker 内重建新 Agent，开箱即与本机 `ctf-anti-ai-trap` 协同工作。
+面向直接装入本机 **Antigravity**（`~/.gemini/config/skills/`）、**Claude Code** 或 **Codex** 的全方向 CTF 技能库与跨平台本地诊断工具箱，无需在 Docker 内重建新 Agent。
 
----
-
-## 核心特性（历经四轮重构打磨）
-
-1. **高信噪比瘦身架构**：9 个技能主索引全部压缩在 35–60 行级别（较原版瘦身 **86.6%**），100% 保留底层 98 份专题正文供精准切片按需查阅，杜绝上下文膨胀与孤例幻觉。
-2. **中英双语精准切片检索（`ctf_cli.py search`）**：内置 60+ 组中英 CTF 术语同义词扩展器，直接搜中文（如“原型链污染”“位平面隐写”“格密码”“盲注”“反序列化”）即可秒级命中 2.1 MB 英文核心弹药的精确起止行号。
-3. **无视工作目录（CWD）的统一 7 件套 CLI（`ctf_cli.py`）**：彻底消除相对路径找不到工具的坑，支持从任意题目目录直接调用：
-   - `search`（双语精准行号检索）、`file`（魔数/熵/尾部切分/ZIP 伪加密修复）、`png`（IHDR 宽高 CRC 爆破/Chunk/位平面扫描）、`codec`（多层编码/仿射模逆/XOR/Unicode 隐写）、`rsa`（RSA 常规一键体检）、`elf`（Windows/Linux 零依赖 ELF 体检）、`hid`（USB HID 键鼠流量还原）。
-4. **物理加固 16 份历史英文专题**：对含过时老工具（`uncompyle6`/`hashpumpy`/`PadBuster`/`PEDA`/`pyrasite`）与人工 GUI（`Stegsolve`/`Audacity`/`GIMP`/`010 Editor`/`qsstv`）的底层文档自动注入“AI 现代 CLI/Python 替代护栏”。
-5. **全赛道均衡补强**：补齐国内高频赛事专题（ThinkPHP/Webman/PHP 原生类/Java 生态、国密 SM2/SM3/SM4、Web 管理端加密流量/`bkcrack`/中文隐写）、完整 `ctf-pwn`（保护/环境对齐/glibc 堆结构/SROP/Seccomp/`_IO_FILE`/Kernel/ARM/MIPS/RISC-V 多架构调试）与 `ctf-ai-osint`（AI/ML 模型静态审计/对抗样本/LLM 边界/OSINT/Flutter/小程序）。
-6. **一键安装 + 8 项离线回归考场**：提供 `install.ps1` / `install.sh` 一键同步至本机技能目录并自动配置 `$CTF_TOOLKIT`；配套 7 项单元测试 + 8 项回归考场（含双语检索与跨 CWD 子进程实跑验证）。
+> **版本与依赖口径（D01 / D02）**：
+> - **整包版本**：`v5.0`（各模块元信息中 `suite_version: "5.0"`；统计口径仅计入 7 个专项下的 **100 篇专题文档**，不含 9 个 `SKILL.md` 与 `README.md`）。
+> - **基础依赖**：Python 3.9+ 标准库即可运行 `ctf_cli.py` 全部 7 个子命令的基础功能（`search`、`file`、`png` 基础结构与 IHDR 修复、`codec`、`rsa`、`elf`、`hid`）。
+> - **可选扩展**：`png --bitplanes` 位平面扫描与图片解码核验需可选安装 `Pillow`（未安装时基础诊断仍正常输出，位平面项显式标记 `dependency_missing`）；原生 Linux 工具（`gdb`/`tshark`/`binwalk`/`exiftool`）与 `SageMath` 属外部另备环境。
 
 ---
 
-## 一键安装到本机 Antigravity（推荐）
+## 目录全景（9 个技能入口 + 100 篇专题 + 统一工具箱 + 验收套件）
+
+| 目录 | 角色 | 入口行数 | 专题篇数 | 核心内容 |
+| :--- | :--- | :---: | :---: | :--- |
+| `ctf-playbook/` | **总控大脑** | 110 | — | 目标优先分诊、任务隔离状态、独立约束验算、去预设交付模板、老工具/GUI 现代替代对照 |
+| `awd-playbook/` | **授权 AWD 加固** | 208 | — | 三段式边界（审阅/方案/实施）、版本化观测优先监控 `scripts/awd_fimon.py`、脱敏观察优先 PHP 过滤、全栈加固 |
+| `ctf-web/` | **Web 专项** | 44 | 24 | 离线源码与授权在线分界，含 `domestic-frameworks.md` 国内框架审计清单 |
+| `ctf-crypto/` | **Crypto 专项** | 43 | 20 | 编码与数学分流、强制独立验算，含国密 `domestic-sm.md` |
+| `ctf-reverse/` | **Reverse 专项** | 41 | 22 | 只读静态与隔离运行分界、分页线索，含反编译/Unicorn/MCP 参考 |
+| `ctf-forensics/` | **Forensics 专项** | 45 | 15 | 先看体积选流式预算、原件只读保护，含 `domestic-forensics.md` |
+| `ctf-misc/` | **Misc 专项** | 45 | 13 | 专项优先、文本与路径区分、CTFd 只读查询与高代价写操作严格隔离 |
+| `ctf-pwn/` | **Pwn 专项** | 38 | 4 | 副本与隔离执行边界、libc 对齐、glibc 堆机制、SROP/Kernel、多架构 QEMU 联合调试 |
+| `ctf-ai-osint/` | **AI/OSINT/Mobile** | 37 | 2 | 多格式模型静态分流（Safetensors/ONNX/PyTorch/Pickle）、OSINT 溯源、Mobile 解包 |
+| `ctf-toolkit/` | **统一工具箱** | — | — | `_common.py` + `ctf_cli.py` + 7 大工具（`kb_search`/`file_triage`/`png_doctor`/`codec_hunter`/`rsa_triage`/`binary_triage`/`usb_hid_decode`）+ `tests/test_toolkit.py` |
+| `benchmark/` | **离线回归验收** | — | — | `run_benchmark.py`（动态从注册表统计用例，覆盖全部 7 子命令与中英检索质量）+ `agent_eval_protocol.md`（盲评对照实验方案） |
+| `docker/` | **可选工具参考** | — | — | 仅存于源码仓库（安装脚本不复制）；`Dockerfile` 标注待实机构建验证，默认不含 `SageMath` 与 `pwndbg` |
+
+> **宿主兼容性状态（E01）**：全部 9 个 `SKILL.md` 的 YAML Frontmatter 已统一仅保留 `name`、`description`、`license`、`metadata` 标准字段（环境建议移入正文），兼容 Antigravity、Claude Code 与本地 `quick_validate.py` 规则；未实测的第三方宿主环境视为“待验证”。
+
+---
+
+## 一键安全安装与升级（原子切换 + 备份 + 失败自动回滚）
+
+安装脚本会自动检查源目标重叠与符号链接越界、先在暂存目录完成 9 入口 + 7 子命令跨目录预检、备份已有同名目录，任何失败自动恢复旧版本与原环境变量，且不修改无关技能（如本机另装的 `ctf-anti-ai-trap`）。
 
 ### Windows PowerShell
 ```powershell
+# 在仓库根目录执行（默认安装到 $env:USERPROFILE\.gemini\config\skills）
 .\install.ps1
+
+# 安装到自定义目录且不改用户级环境变量（适合沙盒试装）
+.\install.ps1 -TargetDir "D:\my skills\ctf" -NoUserEnv
 ```
-默认将 9 个技能与 `ctf-toolkit` 安装至 `$env:USERPROFILE\.gemini\config\skills\`（完全保留你已有的 `ctf-anti-ai-trap` 等其他技能），写入用户级环境变量 `CTF_TOOLKIT`，并自动切换到 `%TEMP%` 目录执行跨 CWD 端到端自检。
 
 ### Linux / macOS
 ```bash
+# 在仓库根目录执行（默认安装到 $HOME/.gemini/config/skills）
 bash ./install.sh
+
+# 安装到自定义目录
+bash ./install.sh "$HOME/custom-skills"
 ```
 
 ---
 
-## 目录全景（9 个技能 + 统一 CLI 工具箱 + 回归考场 + 可选工具容器）
+## 命令速查：已安装用户 vs 源码维护者（D04）
 
-| 目录 | 定位 | 核心内容 |
-| :--- | :--- | :--- |
-| `ctf-playbook/` | **总控大脑** | 30 秒首三招分诊矩阵、符号化假说树、Coordinator 自检、老工具/GUI 替代对照表、Flag 三重验证与 `ctf-anti-ai-trap` 协同 |
-| `awd-playbook/` | **AWD 攻防加固** | 开局 30 分钟清单、最小 diff Patch、PHP 轻量 WAF、Python3 文件监控与自动回滚、流量复盘与全栈（含 ELF）加固 |
-| `ctf-web/` | **Web 弹药库（25 文件）** | 45 行精简索引 + 24 个专题（含 `domestic-frameworks.md`） |
-| `ctf-crypto/` | **Crypto 弹药库（21 文件）** | 39 行精简索引 + 20 个专题（含 `domestic-sm.md` 国密专题） |
-| `ctf-reverse/` | **Reverse 弹药库（23 文件）** | 41 行精简索引 + 22 个专题，严禁 `head` 截断、伪代码优先 |
-| `ctf-forensics/` | **Forensics 弹药库（16 文件）** | 41 行精简索引 + 15 个专题（含 `domestic-forensics.md`） |
-| `ctf-misc/` | **Misc 弹药库（14 文件）** | 40 行精简索引 + 13 个专题（PyJail/BashJail/编码/音频/SDR/DNS/游戏/提权/CTFd API） |
-| `ctf-pwn/` | **Pwn 弹药库（5 文件）** | 37 行精简索引 + 体检与 `patchelf`/GDB + 保护与 glibc 堆 + 高阶（SROP/Seccomp/`_IO_FILE`/Kernel）+ 多架构（ARM/MIPS/RISC-V）QEMU 调试 |
-| `ctf-ai-osint/` | **新赛道技能（3 文件）** | 29 行精简索引 + `ai-ml-ctf.md`（模型静态审计/权重提取/PGD/LLM 边界）+ `osint-mobile-playbook.md`（OSINT/APK/Flutter/UniApp/小程序） |
-| `ctf-toolkit/` | **零依赖 7 件套 + `ctf_cli.py`** | 统一入口 `ctf_cli.py <search\|file\|png\|codec\|rsa\|elf\|hid>` + 7 项 `tests/test_toolkit.py` |
-| `benchmark/` | **8 项离线回归考场** | `run_benchmark.py`（6 大方向求解 + 中英双语检索 + 跨无关工作目录子进程实跑） |
-| `docker/` | **可选原生 Linux 工具参考** | 仅在 Windows 宿主机需跑 `gdb`/`tshark`/`binwalk`/`zsteg` 等原生 Linux CLI 时按需选用（非必需） |
+### A. 已安装用户（可在任意题目工作目录直接运行，不依赖仓库文件）
 
----
+工具箱路径解析顺序：`"$CTF_TOOLKIT/ctf_cli.py"` → 技能相邻目录 `ctf-toolkit/ctf_cli.py` → 默认 `"$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py"`。
 
-## 日常使用速查（任意目录可执行）
-
+**Windows PowerShell 示例（直接复制可用）：**
 ```powershell
-# 1. 双语精准检索弹药库（直接返回文件与精确起止行号）
-python "$HOME\.gemini\config\skills\ctf-toolkit\ctf_cli.py" search "原型链污染"
-python "$HOME\.gemini\config\skills\ctf-toolkit\ctf_cli.py" search "位平面隐写" --skill ctf-forensics
+$CLI = if ($env:CTF_TOOLKIT) { Join-Path $env:CTF_TOOLKIT "ctf_cli.py" } else { Join-Path $env:USERPROFILE ".gemini\config\skills\ctf-toolkit\ctf_cli.py" }
 
-# 2. 文件魔数 / PNG 宽高 CRC 修复 / 多层编码 / RSA / ELF / USB HID
-python "$HOME\.gemini\config\skills\ctf-toolkit\ctf_cli.py" file .\mystery.png --extract-tail .\work\tail.zip
-python "$HOME\.gemini\config\skills\ctf-toolkit\ctf_cli.py" png .\broken.png --fix-out .\work\fixed.png --bitplanes
-python "$HOME\.gemini\config\skills\ctf-toolkit\ctf_cli.py" codec .\cipher.txt --prefix flag
-python "$HOME\.gemini\config\skills\ctf-toolkit\ctf_cli.py" rsa --n <N> --e <E> --c <C>
-python "$HOME\.gemini\config\skills\ctf-toolkit\ctf_cli.py" elf .\chall
-python "$HOME\.gemini\config\skills\ctf-toolkit\ctf_cli.py" hid .\hid_hex.txt --mode keyboard
+# 1. 双语精准检索（返回完整 CommonMark 章节、精确行号与文档顶部现代替代护栏）
+python "$CLI" search "原型链污染" --skill ctf-web --top 3
+python "$CLI" search "摩尔斯电码" --skill ctf-misc --top 3
 
-# 3. 回归验证
+# 2. 无副作用单步编码解码演示
+python "$CLI" codec --text "ZmxhZ3tkZW1vX29rfQ=="
+
+# 3. 常规 RSA 独立验算演示（e=3, m=42, n=3233, c=2401）
+python "$CLI" rsa --n 3233 --e 3 --c 2401
+
+# 4. 本地附件诊断（输出必须指向新文件，原件绝不被覆盖）
+python "$CLI" file .\sample.png --extract-tail .\work\tail.bin
+python "$CLI" png .\broken.png --fix-out .\work\fixed.png --bitplanes
+python "$CLI" elf .\chall --offset 0 --limit 80
+python "$CLI" hid .\usb_hex.txt --mode keyboard
+```
+
+**Linux / macOS Shell 示例：**
+```bash
+CLI="${CTF_TOOLKIT:-$HOME/.gemini/config/skills/ctf-toolkit}/ctf_cli.py"
+
+python3 "$CLI" search "鼠标流量" --skill ctf-forensics --top 3
+python3 "$CLI" codec --text "ZmxhZ3tkZW1vX29rfQ=="
+python3 "$CLI" rsa --n 3233 --e 3 --c 2401
+python3 "$CLI" file ./sample.png --extract-tail ./work/tail.bin
+```
+
+### B. 源码维护者（在仓库根目录运行全套校验与回归）
+
+> 注：`benchmark/` 仅存于源码仓库，不会随安装脚本分发到用户技能目录；离线回归测试验证的是**工具正确性、安全边界、检索切片完整性与安装回滚机制**，不用于推算真实比赛解题率（模型净收益评测见 [benchmark/agent_eval_protocol.md](benchmark/agent_eval_protocol.md)）。
+
+**Windows PowerShell：**
+```powershell
+$env:PYTHONUTF8 = "1"
+$env:PYTHONDONTWRITEBYTECODE = "1"
 python .\ctf-toolkit\tests\test_toolkit.py
-python .\benchmark\run_benchmark.py
+python .\benchmark\run_benchmark.py --json-out .\work\bench_report.json
+```
+
+**Linux / macOS：**
+```bash
+PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 python3 ./ctf-toolkit/tests/test_toolkit.py
+PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 python3 ./benchmark/run_benchmark.py --json-out ./work/bench_report.json
 ```

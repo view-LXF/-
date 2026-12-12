@@ -2,28 +2,31 @@
 name: ctf-forensics
 description: >-
   CTF 数字取证、流量分析、磁盘/内存恢复、隐写术与硬件信号解码路由索引。覆盖 PCAP、USB/蓝牙外设流量、
-  Windows/Linux 取证、Volatility 内存分析、文件系统恢复、图像/音频/视频/PDF 隐写及 3D 打印/硬件总线信号。
+  Windows/Linux 取证、Volatility 内存分析、文件系统恢复、图像/音频/视频/PDF 隐写、国内流量特征及 3D 打印/硬件信号。
 license: MIT
-compatibility: Antigravity / Claude Code（Python 3；tshark/binwalk/exiftool/sleuthkit/volatility3 建议在 Linux/Docker 容器内运行）
 metadata:
-  author: Lukasz Jagiello (slimmed & hardened)
+  author: Lukasz Jagiello (hardened v5.0)
+  suite_version: "5.0"
 ---
 
-# CTF Forensics 路由索引（精简版）
+# CTF Forensics 路由索引（v5.0）
 
-> **使用纪律**：严禁盲目按文件扩展名猜测，先查魔数、熵值、零字节率与尾部附加数据；**严禁把几十/几百 MB 原始流量或日志直接喂入模型上下文**，必须用脚本流式降维。
+> **使用纪律（L01 / F01 / G02）**：
+> 1. **先看文件大小再选读取方式**：处理几十 MB 以上大流量/镜像/日志前先检查体积，按需设定流式采样预算（`--max-bytes`）并在报告中明确已覆盖范围，**严禁把大文件直接喂入模型上下文**。
+> 2. **原件只读与结果分离**：导出尾部、修复 PNG 或修复 ZIP 伪加密时，输出必须指向新文件（绝不覆盖输入原件）；图片结构诊断、宽高修复与可选位平面扫描（需 `Pillow` 且默认有限像素采样）均独立记录状态。
+> 3. **精准切片查阅**：先用 `python "$CTF_TOOLKIT/ctf_cli.py" search "<关键词>" --skill ctf-forensics` 获取精确章节行号与现代替代护栏提示。
 
 ## 1. 首三步快速分诊
-1. **文件真身鉴定**：先运行本地工具 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" file <file>`（一次拿全：真实魔数 vs 扩展名、熵值、零字节率、内嵌签名、PNG 尾部 ZIP 切分与 ZIP 伪加密诊断/修复）。
+1. **文件真身鉴定**：先查大小，再运行 `python "$CTF_TOOLKIT/ctf_cli.py" file <file>`（流式统计熵/零字节/全局内嵌签名、严格校验 PNG IEND 与 ZIP 真实中央目录、区分格式冲突）。
 2. **按载体走最短路径**：
-   - **PNG/JPG**：PNG 直接跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" png <file> --fix-out ./work/fixed.png --bitplanes`（自动查全部 Chunk/文本块、IHDR 宽高 CRC 爆破修复、RGB 位平面扫描，彻底替代人工点 Stegsolve）；JPG 看 `exiftool` + `binwalk`。
-   - **压缩包**：先判**伪加密**（`file_triage.py --fix-zip`）、注释、ZipCrypto 明文攻击（`bkcrack`，见 [domestic-forensics.md](domestic-forensics.md)）。
-   - **PCAP**：`tshark -r x.pcap -q -z io,phs` 看协议占比 → `--export-objects http,./work/out`；USB HID 键鼠流量导出 hex 后直接跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" hid`；需要精确查专题先用 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" search "<关键词>" --skill ctf-forensics`。
-   - **磁盘/内存**：先 `fls -r` / `strings` 定位线索，再挂镜像或跑 Volatility 3。
+   - **PNG/JPG**：PNG 运行 `python "$CTF_TOOLKIT/ctf_cli.py" png <file> --fix-out ./work/fixed.png --bitplanes`（自动查全部 Chunk 与压缩 `iTXt`、爆破 IHDR 宽高 CRC、优先在修复副本上做有限位平面扫描；JPG 查 `exiftool` + `binwalk`）。
+   - **压缩包**：先用 `ctf_cli.py file` 核实是否为真伪加密（再 `--fix-zip ./work/fixed.zip` 校验 CRC），真加密检查注释与 `bkcrack` 明文恢复（见 [domestic-forensics.md](domestic-forensics.md)）。
+   - **PCAP**：`tshark -r x.pcap -q -z io,phs` 看协议层级 → `--export-objects http,./work/out`；USB HID 键鼠流量导出 hex 列后跑 `python "$CTF_TOOLKIT/ctf_cli.py" hid <hex_file> --mode keyboard|mouse`。
+   - **磁盘/内存**：先用 `fls -r` / 分块 `strings` 定位线索，再按需挂只读镜像或跑 Volatility 3。
 
-## 2. 专题参考路由表（按需读取）
+## 2. 专题参考路由表（按需切片读取）
 
-| 取证方向 | 专题文件（先 `grep` 关键词再读区间） |
+| 取证方向 | 专题文件 |
 | :--- | :--- |
 | **网络流量（HTTP/TLS 密钥提取/SMB/DNS 隧道/定时隐信道/NTLMv2/Timeroasting）** | [network.md](network.md)、[network-advanced.md](network-advanced.md) |
 | **外设抓包（USB HID 键盘/鼠标绘图/LED 摩尔斯/蓝牙 RFCOMM）** | [peripheral-capture.md](peripheral-capture.md) |
@@ -33,9 +36,10 @@ metadata:
 | **Linux 与应用取证（日志链/Docker 层/浏览器凭据/Git 对象恢复/KeePass/宏）** | [linux-forensics.md](linux-forensics.md) |
 | **图像与通用隐写（PNG/JPEG/BMP/PDF/SVG/GIF/二维码/JXL/像素变换）** | [steganography.md](steganography.md)、[stego-image.md](stego-image.md) |
 | **音频、视频与进阶隐写（FFT/DTMF/SSTV/DeepSound/帧差分/Cat Map/视频流）** | [stego-advanced.md](stego-advanced.md)、[stego-advanced-2.md](stego-advanced-2.md) |
-| **国内高频专题（Web 管理端流量识别/bkcrack 明文恢复/中文编码隐写）** | [domestic-forensics.md](domestic-forensics.md) |
+| **国内高频专题（Web 管理端流量识别/`bkcrack` 明文恢复/中文编码隐写）** | [domestic-forensics.md](domestic-forensics.md) |
 | **硬件信号与 3D 打印（VGA/HDMI/DP/UART/I2C/功耗侧信道/键盘声学/G-code）** | [signals-and-hardware.md](signals-and-hardware.md)、[3d-printing.md](3d-printing.md) |
 
-## 3. 跨技能切换与反陷阱护栏
-- **超大 PCAP / 海量日志（防上下文溢出与幻觉）**：文件大于数 MB 时**立即加载 `ctf-anti-ai-trap`**，使用流式滑动窗口降维并记录物理字节偏移。
+## 3. 跨技能转交、可选协作与环境说明
+- **可选外部协作（T03）**：面对数百 MB 超大 PCAP/日志时，若本机另行安装了 `ctf-anti-ai-trap` 可选用其流式降维脚本；未安装时使用 `tshark` 过滤统计与分块 Python 脚本降维并注明覆盖范围。
 - **跨方向转交**：提取出加密密文 → `ctf-crypto`；提取出可执行文件/固件 → `ctf-reverse`；纯编码/奇异文字/沙箱 → `ctf-misc`。
+- **运行环境建议**：`file`/`png`(基础)/`hid` 纯 Python 3 零依赖；PNG 位平面扫描需可选安装 `Pillow`；`tshark`/`binwalk`/`exiftool`/`sleuthkit`/`volatility3` 需另配于宿主或 Linux 环境。

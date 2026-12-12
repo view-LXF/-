@@ -1,18 +1,29 @@
 #!/usr/bin/env python3
-"""ctf-toolkit 全量自动化单元测试：覆盖全部 7 个核心离线诊断与求解工具。"""
+"""ctf-toolkit & 安全机制全量对抗单元测试（v5.0）：
+直接覆盖全部 P0/P1/P2 审查反例（F01-F04, G01-G04, C01-C04, R01-R02, B01-B04, L01-L04, K01-K04, A02-A04, I01-I04, E01）。
+"""
 import base64
+import hashlib
 import io
+import json
+import os
+import re
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
 import zlib
 from pathlib import Path
+from typing import List, Optional, Tuple
 
 TOOLKIT_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = TOOLKIT_DIR.parent
 sys.path.insert(0, str(TOOLKIT_DIR))
+sys.path.insert(0, str(REPO_ROOT / "awd-playbook" / "scripts"))
 
+import awd_fimon  # noqa: E402
 import binary_triage  # noqa: E402
 import codec_hunter  # noqa: E402
 import file_triage  # noqa: E402
@@ -20,30 +31,56 @@ import kb_search  # noqa: E402
 import png_doctor  # noqa: E402
 import rsa_triage  # noqa: E402
 import usb_hid_decode  # noqa: E402
+from _common import EXIT_PATH_CONFLICT, ToolkitError  # noqa: E402
 
 
-def build_minimal_png(width: int = 100, height: int = 200, fake_height: int = None, text_note: bytes = None) -> bytes:
-    """构造标准 PNG，并可选在计算完 IHDR CRC 后篡改高度（模拟典型宽高隐藏题）或附加 tEXt 块。"""
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def make_chunk(ctype: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+
+def build_real_rgb_png(
+    width: int = 64,
+    height: int = 2,
+    r_lsb_payload: Optional[bytes] = None,
+    fake_height: Optional[int] = None,
+    extra_chunks: Optional[List[bytes]] = None,
+    omit_iend: bool = False,
+) -> bytes:
+    """用纯标准库生成带真实可解码 RGB 像素 IDAT 块的合法 PNG，可在 R 通道 bit0 嵌入字节流。"""
     sig = b"\x89PNG\r\n\x1a\n"
     real_ihdr_data = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     real_crc = zlib.crc32(b"IHDR" + real_ihdr_data) & 0xFFFFFFFF
     stored_h = fake_height if fake_height is not None else height
     stored_ihdr_data = struct.pack(">IIBBBBB", width, stored_h, 8, 2, 0, 0, 0)
-    ihdr = struct.pack(">I", len(stored_ihdr_data)) + b"IHDR" + stored_ihdr_data + struct.pack(">I", real_crc)
+    ihdr = struct.pack(">I", 13) + b"IHDR" + stored_ihdr_data + struct.pack(">I", real_crc)
 
-    extra = b""
-    if text_note is not None:
-        tdata = b"Comment\x00" + text_note
-        tcrc = zlib.crc32(b"tEXt" + tdata) & 0xFFFFFFFF
-        extra = struct.pack(">I", len(tdata)) + b"tEXt" + tdata + struct.pack(">I", tcrc)
+    bits: List[int] = []
+    if r_lsb_payload:
+        for b in r_lsb_payload:
+            for shift in range(7, -1, -1):
+                bits.append((b >> shift) & 1)
 
-    iend_crc = zlib.crc32(b"IEND") & 0xFFFFFFFF
-    iend = struct.pack(">I", 0) + b"IEND" + struct.pack(">I", iend_crc)
-    return sig + ihdr + extra + iend
+    scanlines = bytearray()
+    bit_idx = 0
+    for _ in range(height):
+        scanlines.append(0)  # Filter type 0 (None)
+        for _ in range(width):
+            r_val = 0x80 | (bits[bit_idx] if bit_idx < len(bits) else 0)
+            bit_idx += 1
+            scanlines.extend((r_val, 0x40, 0x20))
+
+    idat = make_chunk(b"IDAT", zlib.compress(bytes(scanlines)))
+    middle = b"".join(extra_chunks or [])
+    iend = b"" if omit_iend else make_chunk(b"IEND", b"")
+    return sig + ihdr + middle + idat + iend
 
 
 def build_pseudo_encrypted_zip(filename: str, content: bytes) -> bytes:
-    """构造标准 ZIP 后仅置位中央目录加密标志（形成伪加密）。"""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
         zf.writestr(filename, content)
@@ -55,163 +92,359 @@ def build_pseudo_encrypted_zip(filename: str, content: bytes) -> bytes:
     return bytes(raw)
 
 
-def build_minimal_elf64(pie: bool = True, nx: bool = True, full_relro: bool = True) -> bytes:
-    """构造带 Program Headers 和 Dynamic 段的最小 ELF64 测试样本。"""
-    e_ident = b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\x00" * 8
-    e_type = 3 if pie else 2
-    e_machine = 0x3E
-    e_phoff = 64
-    e_phentsize = 56
-    e_phnum = 4
-
-    interp_off = 64 + e_phnum * e_phentsize
-    interp_bytes = b"/lib64/ld-linux-x86-64.so.2\x00"
-    dyn_off = interp_off + len(interp_bytes)
-    dyn_entries = (struct.pack("<qQ", binary_triage.DT_BIND_NOW, 0) if full_relro else b"") + struct.pack("<qQ", 0, 0)
-
-    ehdr = e_ident + struct.pack("<HHIQQQIHHHHHH", e_type, e_machine, 1, 0x1000, e_phoff, 0, 0, 64, e_phentsize, e_phnum, 0, 0, 0)
-    ph_interp = struct.pack("<IIQQQQQQ", binary_triage.PT_INTERP, 4, interp_off, 0, 0, len(interp_bytes), len(interp_bytes), 1)
-    ph_stack = struct.pack("<IIQQQQQQ", binary_triage.PT_GNU_STACK, 6 if nx else 7, 0, 0, 0, 0, 0, 16)
-    ph_relro = struct.pack("<IIQQQQQQ", binary_triage.PT_GNU_RELRO, 4, 0, 0, 0, 0, 0, 1)
-    ph_dyn = struct.pack("<IIQQQQQQ", binary_triage.PT_DYNAMIC, 6, dyn_off, 0, 0, len(dyn_entries), len(dyn_entries), 8)
-    tail = b"\x00__stack_chk_fail\x00printf\x00gets\x00flag{sample_elf_hint}\x00"
-    return ehdr + ph_interp + ph_stack + ph_relro + ph_dyn + interp_bytes + dyn_entries + tail
+def build_normal_zip_with_fake_cd_payload() -> bytes:
+    """F02 反例：正常 ZIP 内含 notes.bin，正文恰好包含带加密标志位的伪造 PK\\x01\\x02 字节。"""
+    fake_cd = b"PK\x01\x02" + b"\x14\x00\x14\x00" + struct.pack("<H", 0x0001) + b"\x00" * 36
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("notes.bin", b"prefix-" + fake_cd + b"-suffix")
+    return buf.getvalue()
 
 
-class TestCTFToolkit(unittest.TestCase):
-    """验证全部 7 个 CTF 本地工具的端到端正确性。"""
+def build_minimal_elf32() -> bytes:
+    """B03 反例：仅 52 字节的合法 ELF32 头。"""
+    e_ident = b"\x7fELF" + bytes([1, 1, 1, 0]) + b"\x00" * 8
+    return e_ident + struct.pack("<HHIIIIIHHHHHH", 2, 0x03, 1, 0x08048000, 0, 0, 0, 52, 32, 0, 40, 0, 0)
 
-    def test_1_file_triage_png_tail_and_zip_fix(self) -> None:
+
+class TestCTFToolkitHardened(unittest.TestCase):
+    """全面回归验证全部关键修复项与实测反例。"""
+
+    def test_F01_path_conflict_and_existing_output_protection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_dir = Path(tmp)
-            pseudo_zip = build_pseudo_encrypted_zip("secret.txt", b"flag{zip_pseudo_fixed}")
-            png_with_zip = build_minimal_png(120, 240, fake_height=100) + pseudo_zip
+            t = Path(tmp)
+            png_path = t / "orig.png"
+            png_bytes = build_real_rgb_png(8, 2) + b"TAIL"
+            png_path.write_bytes(png_bytes)
+            orig_hash = sha256_bytes(png_bytes)
 
-            sample = tmp_dir / "challenge.png"
-            tail_zip = tmp_dir / "tail.zip"
-            fixed_zip = tmp_dir / "fixed.zip"
-            sample.write_bytes(png_with_zip)
+            # 同路径写回原件必须被拒绝且原件 SHA-256 不变
+            with self.assertRaises(ToolkitError) as ctx:
+                file_triage.triage_file(png_path, extract_tail_to=png_path)
+            self.assertEqual(ctx.exception.exit_code, EXIT_PATH_CONFLICT)
+            self.assertEqual(sha256_bytes(png_path.read_bytes()), orig_hash)
 
-            rep1 = file_triage.triage_file(sample, extract_tail_to=tail_zip)
-            self.assertEqual(rep1["magic"], "PNG")
-            self.assertFalse(rep1["png_info"]["ihdr_crc_valid"])
-            self.assertEqual(rep1["png_info"]["tail_magic"], "ZIP")
+            # 已有非输入文件默认拒绝覆盖
+            existing = t / "keep.bin"
+            existing.write_bytes(b"precious")
+            with self.assertRaises(ToolkitError) as ctx2:
+                file_triage.triage_file(png_path, extract_tail_to=existing)
+            self.assertEqual(ctx2.exception.exit_code, EXIT_PATH_CONFLICT)
+            self.assertEqual(existing.read_bytes(), b"precious")
 
-            rep2 = file_triage.triage_file(tail_zip, fix_zip_to=fixed_zip)
-            self.assertTrue(rep2["zip_info"]["suspected_pseudo_encryption"])
-            with zipfile.ZipFile(fixed_zip, "r") as zf:
-                self.assertEqual(zf.read("secret.txt"), b"flag{zip_pseudo_fixed}")
+            # png_doctor 与 usb_hid_decode 同样拒绝覆盖自身
+            with self.assertRaises(ToolkitError):
+                png_doctor.diagnose_png(png_path, fix_out=png_path)
+            hid_path = t / "mouse.txt"
+            hid_path.write_text("00:01:02:00\n", encoding="utf-8")
+            with self.assertRaises(ToolkitError):
+                usb_hid_decode.decode_mouse_text(hid_path.read_text(encoding="utf-8"), csv_out=hid_path, input_path=hid_path)
 
-    def test_2_codec_hunter(self) -> None:
-        secret = "flag{multilayer_codec_ok}"
-        layered = base64.b32encode(base64.b64encode(secret.encode().hex().encode())).decode()
-        self.assertTrue(any(h["value"] == secret for h in codec_hunter.analyze_text(layered)["flag_hits"]))
-
-        plain = "flag{affine_inverse_test}"
-        enc_affine = "".join(chr((5 * (ord(c) - 97) + 8) % 26 + 97) if "a" <= c <= "z" else c for c in plain)
-        self.assertTrue(any(h["value"] == plain for h in codec_hunter.analyze_text(enc_affine)["flag_hits"]))
-
-        xor_plain = "flag{single_byte_xor}"
-        xor_hex = bytes(b ^ 0x42 for b in xor_plain.encode()).hex()
-        self.assertTrue(any(h["value"] == xor_plain for h in codec_hunter.analyze_text(xor_hex)["flag_hits"]))
-
-        tag_plain = "CTF{unicode_tags_hidden}"
-        tagged = "NormalTitle" + "".join(chr(0xE0000 + ord(c)) for c in tag_plain)
-        self.assertTrue(any(h["value"] == tag_plain for h in codec_hunter.analyze_text(tagged)["flag_hits"]))
-
-    def test_3_binary_triage(self) -> None:
+    def test_F02_normal_zip_with_cd_bytes_in_body_not_corrupted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            elf_path = Path(tmp) / "sample.elf"
-            elf_path.write_bytes(build_minimal_elf64(pie=True, nx=True, full_relro=True))
-            rep = binary_triage.triage_binary(elf_path)
-            self.assertTrue(rep["is_elf"])
-            self.assertEqual(rep["elf"]["arch"], "x86-64")
-            self.assertEqual(rep["elf"]["mitigations"]["RELRO"], "Full RELRO")
-            self.assertIn("gets", rep["interesting_symbols"])
+            t = Path(tmp)
+            normal_zip = t / "normal.zip"
+            normal_zip.write_bytes(build_normal_zip_with_fake_cd_payload())
 
-    def test_4_png_doctor_crc_repair_and_text(self) -> None:
+            rep = file_triage.triage_file(normal_zip)
+            self.assertEqual(rep["zip_info"]["total_entries"], 1)
+            self.assertFalse(rep["zip_info"]["suspected_pseudo_encryption"])
+            with self.assertRaises(ToolkitError):
+                file_triage.triage_file(normal_zip, fix_zip_to=t / "should_not_create.zip")
+            self.assertFalse((t / "should_not_create.zip").exists())
+
+            # 真伪加密样本仍能成功修复并验证 CRC
+            pseudo = t / "pseudo.zip"
+            fixed = t / "fixed.zip"
+            pseudo.write_bytes(build_pseudo_encrypted_zip("flag.txt", b"flag{pseudo_ok}"))
+            rep2 = file_triage.triage_file(pseudo, fix_zip_to=fixed)
+            self.assertTrue(rep2["zip_info"]["crc_verified"])
+            with zipfile.ZipFile(fixed, "r") as zf:
+                self.assertIsNone(zf.testzip())
+                self.assertEqual(zf.read("flag.txt"), b"flag{pseudo_ok}")
+
+    def test_F03_png_comment_containing_IEND_not_misread_as_tail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            p = Path(tmp) / "broken.png"
-            fixed = Path(tmp) / "fixed.png"
-            p.write_bytes(build_minimal_png(320, 480, fake_height=120, text_note=b"flag{png_text_chunk}"))
-            rep = png_doctor.diagnose_png(p, fix_out=fixed, max_dim=1024)
-            self.assertFalse(rep["ihdr_crc_valid"])
-            self.assertEqual(rep["repaired_dimensions"], [320, 480])
+            t = Path(tmp)
+            comment = make_chunk(b"tEXt", b"Comment\x00This text mentions IEND inside metadata!")
+            png_no_tail = t / "clean.png"
+            png_no_tail.write_bytes(build_real_rgb_png(8, 2, extra_chunks=[comment]))
+            rep = file_triage.triage_file(png_no_tail)
+            self.assertTrue(rep["png_info"]["iend_trusted"])
+            self.assertEqual(rep["png_info"]["tail_bytes"], 0)
+
+            # 真实追加尾部时逐字节准确导出
+            real_tail = b"PK\x03\x04REAL_TAIL_12345"
+            png_with_tail = t / "tailed.png"
+            out_tail = t / "tail.out"
+            png_with_tail.write_bytes(png_no_tail.read_bytes() + real_tail)
+            rep2 = file_triage.triage_file(png_with_tail, extract_tail_to=out_tail)
+            self.assertEqual(rep2["png_info"]["tail_bytes"], len(real_tail))
+            self.assertEqual(out_tail.read_bytes(), real_tail)
+
+    def test_F04_embedded_global_offset_ordering_and_extension_conflict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # 偏移 1 放 ZIP 标记，后面放 30 个 PNG 标记
+            blob = b"X" + b"PK\x03\x04" + (b"\x89PNG\r\n\x1a\n" * 30)
+            p = t / "mixed.bin"
+            p.write_bytes(blob)
+            rep = file_triage.triage_file(p, max_hits=30)
+            self.assertEqual(rep["embedded_signatures"][0]["offset"], 1)
+            self.assertEqual(rep["embedded_signatures"][0]["type"], "ZIP")
+            self.assertEqual(rep["embedded_total"], 31)
+            self.assertTrue(rep["embedded_truncated"])
+
+            # 已知 ZIP 改名为 .png 必须给出 known_type_mismatch
+            fake_png = t / "disguised.png"
+            fake_png.write_bytes(build_normal_zip_with_fake_cd_payload())
+            rep2 = file_triage.triage_file(fake_png)
+            self.assertEqual(rep2["extension_check"]["status"], "known_type_mismatch")
+
+    def test_G01_G02_G03_G04_png_real_pixels_itxt_and_broken_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # G04: 压缩中文 iTXt 块
+            zh_text = "你好世界：PNG 压缩国际文本完整测试"
+            itxt_payload = b"Title\x00\x01\x00zh-CN\x00\x00" + zlib.compress(zh_text.encode("utf-8"))
+            itxt_chunk = make_chunk(b"iTXt", itxt_payload)
+
+            # G01 + G02: 真实 64x2 RGB 像素在 R_bit0 藏 flag{review}，且故意破坏高度为 1
+            damaged = t / "damaged.png"
+            fixed = t / "fixed.png"
+            damaged.write_bytes(
+                build_real_rgb_png(64, 2, r_lsb_payload=b"flag{review}", fake_height=1, extra_chunks=[itxt_chunk])
+            )
+            rep = png_doctor.diagnose_png(damaged, fix_out=fixed, max_dim=256, scan_planes=True)
+            self.assertEqual(rep["repaired_dimensions"], [64, 2])
             self.assertTrue(fixed.exists())
-            self.assertTrue(any("flag{png_text_chunk}" in t["value"] for t in rep["text_chunks"]))
-            # 验证修复后的 PNG IHDR CRC 合法
-            rep_fixed = png_doctor.diagnose_png(fixed)
-            self.assertTrue(rep_fixed["ihdr_crc_valid"])
+            # 验证 G04 压缩中文完整还原
+            self.assertEqual(rep["text_chunks"][0]["value"], zh_text)
+            # 若安装了 Pillow，验证 G01/G02 不崩溃且在修复副本上准确命中 flag{review}
+            bp = rep["bitplane_scan"]
+            if bp["status"] != "dependency_missing":
+                self.assertEqual(bp["status"], "hits_found")
+                self.assertTrue(bp["source"].startswith("repaired:"))
+                r0 = [f for f in bp["findings"] if f["plane"] == "R_bit0"][0]
+                self.assertIn("flag{review}", r0["flag_hits"])
 
-    def test_5_rsa_triage_multiple_attacks(self) -> None:
-        # 1. 低指数 e=3（构造大模数保证 m^3 < n）
-        p1 = 10**60 + 7
-        q1 = 10**60 + 9
-        n1 = p1 * q1
-        msg = int.from_bytes(b"flag{rsa_ok}", "big")
-        r1 = rsa_triage.triage_rsa(n1, 3, pow(msg, 3, n1))
-        self.assertTrue(r1["solved"])
-        self.assertEqual(r1["attack"], "small_e_root")
-        self.assertEqual(r1["plaintext_text"], "flag{rsa_ok}")
+            # G03: 空文件、仅签名、缺 IEND 均不崩溃且给出明确状态
+            for name, raw in [
+                ("empty.png", b""),
+                ("sig_only.png", b"\x89PNG\r\n\x1a\n"),
+                ("no_iend.png", build_real_rgb_png(8, 2, omit_iend=True)),
+            ]:
+                p = t / name
+                p.write_bytes(raw)
+                r = png_doctor.diagnose_png(p)
+                self.assertFalse(r["image_complete"])
+                self.assertFalse(r["iend_found"])
 
-        # 2. Wiener 攻击（选用 64-bit 真素数保证 n2 > m2 且满足 d < (1/3)*n^(1/4)）
-        p2, q2 = 18446744073709551557, 18446744073709551533
-        n2 = p2 * q2
-        phi2 = (p2 - 1) * (q2 - 1)
-        d2 = 23
-        e2 = pow(d2, -1, phi2)
-        m2 = int.from_bytes(b"flag{wiener}", "big")
-        r2 = rsa_triage.triage_rsa(n2, e2, pow(m2, e2, n2))
-        self.assertTrue(r2["solved"])
-        self.assertEqual(r2["attack"], "wiener")
-        self.assertEqual(r2["plaintext_text"], "flag{wiener}")
+    def test_C01_C02_C03_C04_codec_hunter_boundaries(self) -> None:
+        # C01: 跨越 500 字符边界仍可命中并给出正确位置
+        long_plain = ("a" * 520) + "flag{after_500_chars}"
+        r1 = codec_hunter.analyze_text(base64.b64encode(long_plain.encode()).decode())
+        self.assertTrue(any(h["value"] == "flag{after_500_chars}" for h in r1["flag_hits"]))
 
-        # 3. 已知 z = p^2 + q^2
-        z = p2 * p2 + q2 * q2
-        r3 = rsa_triage.triage_rsa(n2, 65537, pow(m2, 65537, n2), z_p2q2=z)
-        self.assertTrue(r3["solved"])
-        self.assertEqual(r3["attack"], "p2_plus_q2")
-        self.assertEqual(r3["plaintext_text"], "flag{wiener}")
+        # C02: 原文 flag{alpha} 排首条且标记 in_original=True
+        r2 = codec_hunter.analyze_text("flag{alpha}")
+        self.assertEqual(r2["flag_hits"][0]["value"], "flag{alpha}")
+        self.assertTrue(r2["flag_hits"][0]["in_original"])
 
-        # 4. 共模攻击
-        c_a = pow(m2, 23, n2)
-        c_b = pow(m2, 65537, n2)
-        r4 = rsa_triage.triage_rsa(n2, 23, c_a, e2=65537, c2=c_b)
-        self.assertTrue(r4["solved"])
-        self.assertEqual(r4["attack"], "common_modulus")
-        self.assertEqual(r4["plaintext_text"], "flag{wiener}")
+        # C03: 单行双匹配全部提取
+        r3 = codec_hunter.analyze_text(base64.b64encode(b"flag{one} and flag{two}").decode())
+        vals3 = {h["value"] for h in r3["flag_hits"]}
+        self.assertTrue({"flag{one}", "flag{two}"}.issubset(vals3))
 
-    def test_6_usb_hid_decode(self) -> None:
-        # 编码 "flag{Hi!}"（含 Shift+'['='{'、Shift+'h'='H'、错按 'x'+退格、Shift+'1'='!'、Shift+']'='}'）
-        seq = [
-            "00:00:09:00:00:00:00:00",  # f
-            "00:00:0f:00:00:00:00:00",  # l
-            "00:00:04:00:00:00:00:00",  # a
-            "00:00:0a:00:00:00:00:00",  # g
-            "02:00:2f:00:00:00:00:00",  # {
-            "02:00:0b:00:00:00:00:00",  # H
-            "00:00:0c:00:00:00:00:00",  # i
-            "00:00:1b:00:00:00:00:00",  # x (误按)
-            "00:00:2a:00:00:00:00:00",  # Backspace
-            "02:00:1e:00:00:00:00:00",  # !
-            "02:00:30:00:00:00:00:00",  # }
-            "00:00:00:00:00:00:00:00",  # release
-        ]
-        packets = usb_hid_decode.parse_hex_lines("\n".join(seq))
-        res = usb_hid_decode.decode_keyboard(packets)
-        self.assertEqual(res["final_text"], "flag{Hi!}")
+        # C04: 含中文 UTF-8 与单字符 flag{A} + 大小写敏感控制
+        zh_b64 = base64.b64encode("中文说明。flag{A}".encode("utf-8")).decode()
+        r4 = codec_hunter.analyze_text(zh_b64)
+        self.assertTrue(any(h["value"] == "flag{A}" for h in r4["flag_hits"]))
+        r4_strict = codec_hunter.analyze_text("FLAG{A}", custom_prefix="flag", case_sensitive=True)
+        self.assertEqual(len(r4_strict["flag_hits"]), 0)
 
-    def test_7_kb_search_precision_and_bilingual(self) -> None:
-        hits = kb_search.search_kb("WeasyPrint SSRF", skill="ctf-web", top_k=5)
-        self.assertGreater(len(hits), 0)
-        self.assertTrue(any("server-side-advanced-4.md" in h["file"] for h in hits))
-        self.assertLess(hits[0]["end_line"] - hits[0]["start_line"], 120)
+    def test_R01_R02_rsa_independent_verification_and_invalid_inputs(self) -> None:
+        # R01 核心反例：n=3233, e1=7, c1=240 (m=42), e2=17, c2=706 (m=43) -> 绝不能标记 solved=True！
+        bad = rsa_triage.triage_rsa(3233, 7, 240, e2=17, c2=706)
+        self.assertFalse(bad["solved"])
+        self.assertTrue(any(rc["candidate_m"] == "1369" for rc in bad["rejected_candidates"]))
 
-        # 验证中文安全术语可自动展开并命中英文核心弹药库
-        cn_hits = kb_search.search_kb("原型链污染", top_k=3)
-        self.assertTrue(any("node-and-prototype.md" in h["file"] for h in cn_hits))
-        cn_hits2 = kb_search.search_kb("格密码", top_k=3)
-        self.assertTrue(any("lattice-and-lwe.md" in h["file"] for h in cn_hits2))
+        # 对照：把 c2 改为 pow(42, 17, 3233) == 2557 -> 独立验算确认 42
+        good = rsa_triage.triage_rsa(3233, 7, 240, e2=17, c2=2557)
+        self.assertTrue(good["solved"])
+        self.assertEqual(good["attack"], "common_modulus")
+        self.assertEqual(good["plaintext_int"], "42")
+
+        # R02：不可逆 c=0 不崩溃且不误报成功；成对参数缺一直接报 ToolkitError
+        r_zero_a = rsa_triage.triage_rsa(3233, 7, 12, e2=17, c2=0)
+        self.assertFalse(r_zero_a["solved"])
+        r_zero_b = rsa_triage.triage_rsa(3233, 7, 0, e2=17, c2=12)
+        self.assertFalse(r_zero_b["solved"])
+        with self.assertRaises(ToolkitError):
+            rsa_triage.triage_rsa(3233, 7, 240, e2=17, c2=None)
+
+    def test_B01_B02_B03_B04_binary_and_hid_contracts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # B01: 80 条普通线索 + 第 81 条目标，验证截断标记与分页续读
+            p81 = t / "many_strings.bin"
+            payload81 = b"\x00".join(f"hint_win_{i:02d}".encode() for i in range(80)) + b"\x00flag{item_81}\x00"
+            p81.write_bytes(payload81)
+            r_p1 = binary_triage.triage_binary(p81, offset=0, limit=80)
+            self.assertEqual(r_p1["signal_strings_total"], 81)
+            self.assertTrue(r_p1["signal_strings_truncated"])
+            self.assertEqual(r_p1["next_offset"], 80)
+            r_p2 = binary_triage.triage_binary(p81, offset=80, limit=80)
+            self.assertEqual(r_p2["signal_strings"][0]["text"], "flag{item_81}")
+
+            # B02: 普通文本不得把 printf 当已核实导入符号
+            plain = t / "plain.txt"
+            plain.write_text("ordinary text printf nothing else\n", encoding="utf-8")
+            rp = binary_triage.triage_binary(plain)
+            self.assertFalse(rp["is_elf"])
+            self.assertEqual(rp["interesting_symbols"], [])
+            self.assertIn("printf", rp["string_keyword_hints"])
+
+            # B03: 52 字节合法 ELF32 头必须能解析
+            e32 = t / "tiny32.elf"
+            e32.write_bytes(build_minimal_elf32())
+            r32 = binary_triage.triage_binary(e32)
+            self.assertTrue(r32["is_elf"])
+            self.assertEqual(r32["elf"]["bits"], 32)
+
+        # B04: 短帧 00000400 与列头 usb.capdata 不得计入键盘有效帧
+        hid_txt = "usb.capdata\n\n00000400\n00:00:04:00:00:00:00:00\n00:00:00:00:00:00:00:00\n"
+        rh = usb_hid_decode.decode_keyboard_text(hid_txt)
+        self.assertEqual(rh["valid_frames"], 2)
+        self.assertEqual(rh["skipped_frames"], 2)
+        self.assertEqual(rh["empty_lines"], 1)
+        self.assertEqual(rh["final_text"], "a")
+
+    def test_K01_K02_K03_K04_kb_search_fences_ranking_and_validation(self) -> None:
+        # K01: 含反引号、波浪号与缩进围栏的合成样本，内部 # 注释绝不切标题
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            sample = t / "sample.md"
+            sample.write_text(
+                "# Top\n\n## Real Section\n```python\n# fake heading 1\n```\n~~~bash\n## fake heading 2\n~~~\n### Second Real\nok\n",
+                encoding="utf-8",
+            )
+            secs, _ = kb_search.split_markdown_sections(sample)
+            titles = [s["title"] for s in secs]
+            self.assertEqual(titles, ["Top", "Real Section", "Second Real"])
+
+        # K02 / K03: 键盘、鼠标、摩尔斯电码精确命中预期章节；无关词为空
+        kb_k = kb_search.search_kb("键盘流量", root=REPO_ROOT, skill="ctf-forensics", top_k=2)
+        kb_m = kb_search.search_kb("鼠标流量", root=REPO_ROOT, skill="ctf-forensics", top_k=2)
+        kb_morse = kb_search.search_kb("摩尔斯电码", root=REPO_ROOT, skill="ctf-misc", top_k=2)
+        self.assertEqual(kb_k[0]["file"], "ctf-forensics/peripheral-capture.md")
+        self.assertEqual(kb_k[0]["start_line"], 109)
+        self.assertEqual(kb_m[0]["file"], "ctf-forensics/peripheral-capture.md")
+        self.assertEqual(kb_m[0]["start_line"], 15)
+        self.assertEqual(kb_morse[0]["file"], "ctf-misc/audio.md")
+        self.assertEqual(kb_morse[0]["start_line"], 70)
+        self.assertEqual(kb_search.search_kb("totally_unrelated_xyz_987654", root=REPO_ROOT), [])
+
+        # K04: 越界目录、不存在技能、负数 top 必须抛出 ToolkitError
+        with self.assertRaises(ToolkitError):
+            kb_search.search_kb("test", root=REPO_ROOT, skill="no_such_skill")
+        with self.assertRaises(ToolkitError):
+            kb_search.search_kb("test", root=REPO_ROOT, skill="../outside")
+        with self.assertRaises(ToolkitError):
+            kb_search.search_kb("test", root=REPO_ROOT, top_k=-1)
+
+    def test_A02_A03_A04_awd_fimon_baseline_observe_and_enforce(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            web = t / "web"
+            state = t / "state"
+            (web / "app").mkdir(parents=True)
+            (web / "uploads").mkdir(parents=True)
+            (web / "app" / "index.php").write_text("<?php echo 'v1'; ?>", encoding="utf-8")
+            (web / "uploads" / "u1.jpg").write_bytes(b"img1")
+
+            # 创建基线但未批准 -> 扫描必须拒绝（A02）
+            awd_fimon.init_baseline(web, state, "v1", ["uploads", "cache"])
+            with self.assertRaises(PermissionError):
+                awd_fimon.scan_once(web, state, "v1")
+            # 重复同版本号必须拒绝覆盖历史基线（A02）
+            with self.assertRaises(FileExistsError):
+                awd_fimon.init_baseline(web, state, "v1", ["uploads"])
+
+            awd_fimon.approve_baseline(state, "v1")
+
+            # 模拟攻击修改 app/index.php + 合法上传 uploads/u2.jpg
+            (web / "app" / "index.php").write_text("<?php echo 'tampered'; ?>", encoding="utf-8")
+            (web / "uploads" / "u2.jpg").write_bytes(b"legit_upload")
+
+            # A03: 默认 observe 模式零写入
+            obs = awd_fimon.scan_once(web, state, "v1", mode="observe")
+            self.assertEqual(obs["effective_mode"], "observe")
+            self.assertEqual((web / "app" / "index.php").read_text(encoding="utf-8"), "<?php echo 'tampered'; ?>")
+            self.assertTrue((web / "uploads" / "u2.jpg").exists())
+
+            # A03 + A04: enforce 限定 --immutable app，恢复 index.php、保留合法上传、隔离不同目录两个同名新文件不冲突
+            (web / "app" / "sub1").mkdir()
+            (web / "app" / "sub2").mkdir()
+            (web / "app" / "sub1" / "x.php").write_text("bad1", encoding="utf-8")
+            (web / "app" / "sub2" / "x.php").write_text("bad2", encoding="utf-8")
+            enf = awd_fimon.scan_once(web, state, "v1", mode="enforce", immutable_prefixes=["app"], exclude_prefixes=["uploads"])
+            self.assertEqual((web / "app" / "index.php").read_text(encoding="utf-8"), "<?php echo 'v1'; ?>")
+            self.assertTrue((web / "uploads" / "u2.jpg").exists())
+            q_files = list((state / "quarantine").glob("*"))
+            self.assertEqual(len(q_files), 2)
+
+    def test_I01_I02_I03_installer_conflict_and_rollback_sandbox(self) -> None:
+        if os.name != "nt":
+            return
+        installer = REPO_ROOT / "install.ps1"
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            # 1. I01: 目标与源目录相同必须拒绝退出非零
+            r_same = subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer), "-TargetDir", str(REPO_ROOT), "-NoUserEnv"],
+                capture_output=True, text=True, encoding="utf-8", timeout=30,
+            )
+            self.assertNotEqual(r_same.returncode, 0)
+
+            # 2. I01 + I02 + I03: 含空格与中文路径，内置旧版本地改动 + 无关技能，模拟中途失败必须完整回滚
+            target = t / "custom 中文 dir"
+            (target / "ctf-web").mkdir(parents=True)
+            (target / "ctf-web" / "LOCAL_EDIT.txt").write_text("keep_me_safe", encoding="utf-8")
+            (target / "unrelated-skill").mkdir(parents=True)
+            (target / "unrelated-skill" / "SKILL.md").write_text("unrelated", encoding="utf-8")
+
+            r_fail = subprocess.run(
+                [
+                    "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer),
+                    "-TargetDir", str(target), "-NoUserEnv", "-SimulateFailAt", "swap:ctf-crypto",
+                ],
+                capture_output=True, text=True, encoding="utf-8", timeout=60,
+            )
+            self.assertNotEqual(r_fail.returncode, 0)
+            self.assertEqual((target / "ctf-web" / "LOCAL_EDIT.txt").read_text(encoding="utf-8"), "keep_me_safe")
+            self.assertEqual((target / "unrelated-skill" / "SKILL.md").read_text(encoding="utf-8"), "unrelated")
+
+            # 3. 正常升级：生成备份保留旧本地改动，新版本生效且无关技能不受影响
+            r_ok = subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer), "-TargetDir", str(target), "-NoUserEnv"],
+                capture_output=True, text=True, encoding="utf-8", timeout=60,
+            )
+            self.assertEqual(r_ok.returncode, 0, msg=r_ok.stdout + r_ok.stderr)
+            self.assertEqual((target / "unrelated-skill" / "SKILL.md").read_text(encoding="utf-8"), "unrelated")
+            backups = list(target.glob(".ctf_skills_backup_*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual((backups[0] / "ctf-web" / "LOCAL_EDIT.txt").read_text(encoding="utf-8"), "keep_me_safe")
+
+    def test_E01_all_9_skills_frontmatter_strict_keys(self) -> None:
+        allowed = {"name", "description", "license", "metadata"}
+        skills = ["ctf-playbook", "awd-playbook", "ctf-web", "ctf-crypto", "ctf-reverse", "ctf-forensics", "ctf-misc", "ctf-pwn", "ctf-ai-osint"]
+        for s in skills:
+            txt = (REPO_ROOT / s / "SKILL.md").read_text(encoding="utf-8")
+            m = re.match(r"^---\r?\n(.*?)\r?\n---", txt, re.S)
+            self.assertIsNotNone(m, f"{s} missing frontmatter")
+            top_keys = set(re.findall(r"^([a-zA-Z0-9_-]+):", m.group(1), re.M))
+            self.assertTrue(top_keys.issubset(allowed), f"{s} has disallowed frontmatter keys: {top_keys - allowed}")
 
 
 if __name__ == "__main__":

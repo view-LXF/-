@@ -1,15 +1,18 @@
 {
-  "_comment": "按需将所需 MCP Server 片段合并到你的 Agent MCP 配置文件中，切勿一次性全开导致上下文膨胀。",
+  "_comment": "按需仅启用当前任务必需的 MCP Server；切勿关闭人工审批确认开关，所有外部请求与修改操作均须遵循授权边界。",
   "mcpServers": {
     "playwright": {
+      "_scope": "仅用于已授权 Web 页面的浏览器 DOM/网络观测；建议将版本固定为具体发布号（替换 0.0.78）",
+      "_mutates_external_state": true,
       "command": "npx",
       "args": [
         "-y",
-        "@playwright/mcp@latest"
+        "@playwright/mcp@0.0.78"
       ]
     },
     "ghidra-headless-example": {
-      "_note": "需先按 bethington/ghidra-mcp 文档安装 Ghidra 与 Python 依赖，将路径替换为本机真实路径",
+      "_scope": "本地离线只读反编译分析；需先按 bethington/ghidra-mcp 安装并核对本地路径与版本",
+      "_mutates_external_state": false,
       "command": "python",
       "args": [
         "/path/to/ghidra-mcp/bridge_mcp_ghidra.py",
@@ -18,11 +21,13 @@
       ]
     },
     "ida-pro-mcp-example": {
-      "_note": "需在 IDA Pro 中安装 mrexodia/ida-pro-mcp 插件并启动本地端口 13337",
+      "_scope": "本地离线反编译与数据库注释；需在 IDA Pro 中安装已核验版本的 ida-pro-mcp 插件并监听本地回环端口",
+      "_mutates_external_state": false,
       "url": "http://127.0.0.1:13337/mcp"
     },
     "burp-mcp-example": {
-      "_note": "需先启动 Burp Suite 官方 MCP 扩展，并关闭 MCP 标签页中的二次弹窗审批开关避免 Agent 卡死",
+      "_scope": "仅用于已获明确授权目标的 HTTP 协议观测与手工复核；请保留 Burp 审批弹窗机制，遇拒绝或超时应安全停止而非绕过审批",
+      "_mutates_external_state": true,
       "url": "http://127.0.0.1:9876/sse"
     }
   }

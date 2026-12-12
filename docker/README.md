@@ -1,29 +1,53 @@
-# CTF 容器环境与 MCP 配置说明
+# 可选 Linux 原生工具容器与 MCP 接入参考（v5.0）
 
-## 1. 一键构建 Linux CTF 工具容器
+> **重要定位说明**：
+> 1. 本套件核心 9 个技能与 `ctf-toolkit` 直接安装在宿主 Antigravity 技能目录运行，**不依赖 Docker**；本 `docker/` 目录仅存在于源码仓库中供可选参考（`install.ps1` / `install.sh` 不会复制本目录）。
+> 2. 当前 `Dockerfile` 尚未在本机实机构建，处于 **待构建验证** 状态；构建后建议比对 `/opt/python-versions.lock` 留档。
 
-解决 Windows 宿主机缺少 `gdb`/`pwndbg`/`patchelf`/`seccomp-tools`/`tshark`/`binwalk`/`fpylll`/`zsteg` 等原生 Linux 工具的问题。
+---
 
-### PowerShell 构建与启动
+## 1. 环境能力清单对照（宿主 vs 默认镜像 vs 另备扩展）
+
+| 能力类别 | 宿主直接可用（Python 3） | 本参考镜像默认包含 | 需另备/手动扩展 |
+| :--- | :--- | :--- | :--- |
+| 离线 7 件套工具箱（`ctf_cli.py`） | 完整可用（位平面扫描需可选装 `Pillow`） | 需挂载或复制入容器 | — |
+| 原生 Linux 取证/反汇编 CLI | 取决于宿主 OS | `gdb`, `gdb-multiarch`, `patchelf`, `tshark`, `binwalk`, `libimage-exiftool-perl`, `sleuthkit`, `seccomp-tools`, `zsteg`, `sox`, `ffmpeg` | `radare2`, `r2ghidra`, `bkcrack`, `blutter`, `jadx`, `apktool` |
+| Python 数学/仿真库 | 按需 `pip install` | `pwntools`, `ROPgadget`, `pycryptodome`, `z3-solver`, `sympy`, `gmpy2`, `fpylll`, `capstone`, `unicorn`, `hlextend`, `volatility3` | **SageMath**（体积大，镜像默认不含） |
+| GDB 增强插件 | — | 默认纯净 GDB（`Dockerfile` 内提供带 SHA-256 校验的 **GEF** 启用模板） | **pwndbg**（需按官方独立脚本构建） |
+
+---
+
+## 2. 按最小权限原则运行容器
+
+### 方式 A：常规静态/离线分析（默认推荐 — 无调试特权、输入只读）
 ```powershell
-# 在本仓库根目录执行构建（如使用本机代理，可加 --build-arg HTTP_PROXY=http://host.docker.internal:7897）
 docker build -t ctf-workbench:latest .\docker
-
-# 挂载当前题目目录进入容器（开启 SYS_PTRACE 以支持 GDB/strace）
-docker run --rm -it --cap-add=SYS_PTRACE --security-opt seccomp=unconfined -v "${PWD}:/workspace" ctf-workbench:latest
+docker run --rm -it `
+  -v "${PWD}\input:/input:ro" `
+  -v "${PWD}\work:/work" `
+  ctf-workbench:latest
 ```
 
-### 验证容器内关键工具
+### 方式 B：单独批准的二进制动态调试（仅在可丢弃隔离环境开启）
+```powershell
+# 仅当明确需要 GDB/ptrace 动态调试可疑副本时启用，且原始附件仍保持 :ro 只读
+docker run --rm -it --cap-add=SYS_PTRACE `
+  -v "${PWD}\input:/input:ro" `
+  -v "${PWD}\work:/work" `
+  ctf-workbench:latest
+```
+
+### 构建后实机校验命令
 ```bash
-gdb --version && checksec --version && seccomp-tools --version && tshark --version
-python3 -c "import pwn, Crypto, z3, sympy, gmpy2, fpylll, unicorn, capstone; print('ALL OK')"
+gdb --version && patchelf --version && seccomp-tools --version && tshark --version && exiftool -ver
+python3 -c "import pwn, Crypto, z3, sympy, gmpy2, fpylll, unicorn, capstone, hlextend; print('ALL OK')"
 ```
 
 ---
 
-## 2. MCP Server 按需接入指南
+## 3. MCP Server 按需接入与权限原则
 
 参考 [mcp-examples.json](mcp-examples.json)：
-- **Web 浏览器 / DOM / SPA 交互**：使用 Playwright MCP（或 Antigravity 内置浏览器子代理），避免手写模拟渲染。
-- **二进制逆向（高收益）**：优先接入 **Ghidra Headless MCP**（免费无 GUI）或 **IDA Pro MCP**；详细踩坑记录（如 Ghidra 默认分析丢参、函数过大卡死）见 [../ctf-reverse/tools-mcp.md](../ctf-reverse/tools-mcp.md)。
-- **协议级 Web 抓包**：需要精细 HTTP/1.1 或 HTTP/2 报文控制时再接入 Burp MCP；避坑要点见 [../ctf-web/tools-mcp.md](../ctf-web/tools-mcp.md)。
+- **最小连接原则**：仅启用当前任务需要的 MCP，不一次性全开；尽量固定明确发布版本而非浮动 `@latest`。
+- **保留人工审批**：严禁通过关闭 MCP 审批弹窗来绕过确认；当用户拒绝授权或连接超时时安全停止并交付已完成分析。
+- **区分读写边界**：Ghidra/IDA MCP 属于本地静态只读分析；Playwright/Burp MCP 会对外发包或改变会话状态，必须限于已明确授权的目标。
