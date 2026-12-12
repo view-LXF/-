@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """ctf-toolkit 公共安全 I/O、路径冲突校验、原子写入与统一命令行错误契约模块。"""
+import argparse
 import json
 import os
 import sys
@@ -41,6 +42,13 @@ def emit_error(err: ToolkitError, debug: bool = False) -> int:
         import traceback
         traceback.print_exc(file=sys.stderr)
     return err.exit_code
+
+
+class ToolkitParser(argparse.ArgumentParser):
+    """参数解析错误与业务参数校验共用 stderr JSON 和退出码。"""
+
+    def error(self, message: str) -> None:
+        self.exit(emit_error(ToolkitError(message, "usage_error", EXIT_USAGE_ERROR)))
 
 
 def _canonical_path(path: Path) -> Path:

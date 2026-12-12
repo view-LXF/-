@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 安全、原子化、可回滚的 CTF-Agent-skills 安装与升级脚本（Linux / macOS，v5.0）
+# 分目录切换、带备份的 CTF-Agent-skills 安装与升级脚本（Linux / macOS，v5.0）
 # 解决 I01/I02/I03/I04：绝对路径转换、源目标重叠检查、暂存预检、完整备份与失败自动回滚。
 set -euo pipefail
 
@@ -77,7 +77,7 @@ STAGE_CLI="$STAGE_DIR/ctf-toolkit/ctf_cli.py"
   python3 "$STAGE_CLI" codec --text "ZmxhZ3tva30=" | grep -q "flag{ok}"
 )
 
-# 先完整备份再原子切换
+# 对每个受管目录先备份再切换
 mkdir -p "$BACKUP_DIR"
 for item in "${MANAGED[@]}"; do
   if [ -e "$TARGET_DIR/$item" ] || [ -L "$TARGET_DIR/$item" ]; then

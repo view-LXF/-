@@ -1,12 +1,12 @@
 ﻿<#
 .SYNOPSIS
-    安全、原子化、可回滚的 CTF-Agent-skills 安装与升级脚本（Windows PowerShell，v5.0）。
+    分目录切换、带备份的 CTF-Agent-skills 安装与升级脚本（Windows PowerShell，v5.0）。
 .DESCRIPTION
     解决 I01/I02/I03/I04：
     1. 将目标转为规范绝对路径，严格拒绝源目录与目标目录重合、互为父子或链接越界；
     2. 先复制到同级暂存目录并完成 9 入口清单 + 跨目录无副作用 CLI 预检；
     3. 切换前将已有同名目录完整备份到带时间戳的备份目录，绝不无备份删除本地改动；
-    4. 任意环节失败自动回滚已切换目录与原用户级环境变量，并恢复当前会话的 Python 环境变量。
+    4. 捕获错误后尝试回滚已切换目录与原用户级环境变量，并恢复当前会话的 Python 环境变量。
 #>
 param(
     [string]$TargetDir = (Join-Path $env:USERPROFILE ".gemini\config\skills"),
@@ -156,7 +156,7 @@ try {
     }
     Write-Host "  [OK] Staging validation passed (9 skills + 7 subcommands)."
 
-    # 5. 先完整备份已有受管目录，再依次切换新版本（零直接删除，失败全回滚，I01 / I02）
+    # 5. 依次备份和切换各受管目录（I01 / I02）
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
     foreach ($name in $ManagedItems) {
         if ($SimulateFailAt -and $SimulateFailAt -eq "swap:$name") {

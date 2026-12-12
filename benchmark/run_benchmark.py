@@ -7,8 +7,10 @@
 """
 import argparse
 import base64
+import importlib.util
 import io
 import json
+import os
 import platform
 import re
 import struct
@@ -18,8 +20,9 @@ import tempfile
 import time
 import zipfile
 import zlib
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TOOLKIT_DIR = REPO_ROOT / "ctf-toolkit"
@@ -33,6 +36,18 @@ import kb_search  # noqa: E402
 import png_doctor  # noqa: E402
 import rsa_triage  # noqa: E402
 import usb_hid_decode  # noqa: E402
+
+
+@dataclass
+class CaseResult:
+    detail: str
+    optional_checks: Dict[str, str] = field(default_factory=dict)
+
+
+def check(condition: bool, message: str) -> None:
+    """Keep acceptance checks active under python -O and PYTHONOPTIMIZE."""
+    if not condition:
+        raise AssertionError(message)
 
 
 def _make_chunk(ctype: bytes, data: bytes) -> bytes:
@@ -59,7 +74,7 @@ def _build_real_png(width: int, height: int, r_payload: bytes, fake_h: int, extr
     return b"\x89PNG\r\n\x1a\n" + ihdr + extra + idat + _make_chunk(b"IEND", b"")
 
 
-def case_1_real_png_chain_and_pseudo_zip(work: Path) -> Tuple[str, str]:
+def case_1_real_png_chain_and_pseudo_zip(work: Path) -> CaseResult:
     """C1（Q01）：带真实 RGB 像素 IDAT + 含 IEND 文本注释 + 高度破坏 + 尾部伪加密 ZIP，全链路读取上一步实际产物。"""
     expected_zip_flag = "flag{bench_real_png_chain}"
     zbuf = io.BytesIO()
@@ -78,28 +93,30 @@ def case_1_real_png_chain_and_pseudo_zip(work: Path) -> Tuple[str, str]:
     # 步骤 1：png_doctor 修复高度并同时扫描修复副本的位平面
     repaired = work / "c1_repaired.png"
     d_rep = png_doctor.diagnose_png(chall, fix_out=repaired, max_dim=256, scan_planes=True)
-    assert d_rep["repaired_dimensions"] == [64, 2]
-    assert repaired.exists()
+    check(d_rep["repaired_dimensions"] == [64, 2], "incorrect repaired dimensions")
+    check(repaired.exists(), "repaired PNG not written")
     bp = d_rep["bitplane_scan"]
-    if bp["status"] != "dependency_missing":
-        assert bp["status"] == "hits_found"
-        assert any("flag{lsb_ok}" in f["flag_hits"] for f in bp["findings"])
+    if bp["status"] == "dependency_missing":
+        check(importlib.util.find_spec("PIL") is None, "Pillow present but unavailable")
+    else:
+        check(bp["status"] == "hits_found", "bitplane scan failed")
+        check(any("flag{lsb_ok}" in f["flag_hits"] for f in bp["findings"]), "missing expected bitplane marker")
 
     # 步骤 2：在修复后的真实中间产物上（而非原损坏图）切出尾部伪加密 ZIP 并修复、独立校验解压
     tail_zip = work / "c1_tail.zip"
     fixed_zip = work / "c1_fixed.zip"
     f_rep = file_triage.triage_file(repaired, extract_tail_to=tail_zip)
-    assert f_rep["png_info"]["iend_trusted"] and tail_zip.exists()
+    check(f_rep["png_info"]["iend_trusted"] and tail_zip.exists(), "PNG tail export failed")
     z_rep = file_triage.triage_file(tail_zip, fix_zip_to=fixed_zip)
-    assert z_rep["zip_info"]["crc_verified"]
+    check(z_rep["zip_info"]["crc_verified"], "ZIP CRC not verified")
     with zipfile.ZipFile(fixed_zip, "r") as zf:
-        assert zf.testzip() is None
+        check(zf.testzip() is None, "repaired ZIP failed independent CRC check")
         got = zf.read("flag.txt").decode()
-    assert got == expected_zip_flag
-    return "PASS", f"dims=[64,2], lsb={bp['status']}, zip={got}"
+    check(got == expected_zip_flag, "ZIP contents differ")
+    return CaseResult(f"dims=[64,2], zip={got}", {"png_bitplanes": bp["status"]})
 
 
-def case_2_crypto_rsa_verified_and_rejected(work: Path) -> Tuple[str, str]:
+def case_2_crypto_rsa_verified_and_rejected(work: Path) -> CaseResult:
     """C2：验证 Wiener 独立验算成功 + 不同明文共模反例必须被拒绝。"""
     p, q = 18446744073709551557, 18446744073709551533
     n, phi, d = p * q, (p - 1) * (q - 1), 29
@@ -107,25 +124,25 @@ def case_2_crypto_rsa_verified_and_rejected(work: Path) -> Tuple[str, str]:
     expected = "flag{bench_rsa}"
     c = pow(int.from_bytes(expected.encode(), "big"), e, n)
     res = rsa_triage.triage_rsa(n, e, c)
-    assert res["solved"] and res["plaintext_text"] == expected
+    check(res["solved"] and res["plaintext_text"] == expected, "numeric result did not match")
     bad = rsa_triage.triage_rsa(3233, 7, 240, e2=17, c2=706)
-    assert not bad["solved"]
-    return "PASS", f"wiener={res['plaintext_text']}, false_common_mod_rejected=True"
+    check(not bad["solved"], "inconsistent inputs accepted")
+    return CaseResult(f"wiener={res['plaintext_text']}, false_common_mod_rejected={not bad['solved']}")
 
 
-def case_3_codec_full_match_and_original_priority(work: Path) -> Tuple[str, str]:
+def case_3_codec_full_match_and_original_priority(work: Path) -> CaseResult:
     """C3：跨 500 字符边界解码 + 原文优先 + 单行多标记 + 中文 UTF-8。"""
     text = ("x" * 510) + "中文说明 flag{m1} and flag{m2}"
     b64 = base64.b64encode(text.encode("utf-8")).decode()
     r = codec_hunter.analyze_text(b64)
     vals = {h["value"] for h in r["flag_hits"]}
-    assert {"flag{m1}", "flag{m2}"}.issubset(vals)
+    check({"flag{m1}", "flag{m2}"}.issubset(vals), "missing boundary matches")
     r_orig = codec_hunter.analyze_text("flag{alpha}")
-    assert r_orig["flag_hits"][0]["value"] == "flag{alpha}" and r_orig["flag_hits"][0]["in_original"]
-    return "PASS", "boundary_510=OK, multi_hit=OK, orig_priority=OK"
+    check(r_orig["flag_hits"][0]["value"] == "flag{alpha}" and r_orig["flag_hits"][0]["in_original"], "original match lost priority")
+    return CaseResult("boundary_510=OK, multi_hit=OK, orig_priority=OK")
 
 
-def case_4_usb_hid_strict_width(work: Path) -> Tuple[str, str]:
+def case_4_usb_hid_strict_width(work: Path) -> CaseResult:
     """C4：USB HID 严格帧宽校验（忽略列头与 4B 短帧）+ Shift/退格还原。"""
     lines = [
         "usb.capdata",
@@ -140,32 +157,38 @@ def case_4_usb_hid_strict_width(work: Path) -> Tuple[str, str]:
         "00:00:00:00:00:00:00:00",
     ]
     res = usb_hid_decode.decode_keyboard_text("\n".join(lines))
-    assert res["final_text"] == "CTF{1!}" and res["skipped_frames"] == 2 and res["valid_frames"] == 8
-    return "PASS", f"text={res['final_text']}, skipped={res['skipped_frames']}"
+    check(res["final_text"] == "CTF{1!}" and res["skipped_frames"] == 2 and res["valid_frames"] == 8, "unexpected decoded text or frame counts")
+    return CaseResult(f"text={res['final_text']}, skipped={res['skipped_frames']}")
 
 
-def case_5_elf_layered_evidence(work: Path) -> Tuple[str, str]:
-    """C5：ELF32 52B 最小头 + 普通文本不误报符号 + 第 81 条分页线索。"""
+def case_5_elf_layered_evidence(work: Path) -> CaseResult:
+    """C5：ELF32 52B 最小头 + 普通文本不误报符号。"""
     e32 = work / "c5_32.elf"
     e32.write_bytes(b"\x7fELF" + bytes([1, 1, 1, 0]) + b"\x00" * 8 + struct.pack("<HHIIIIIHHHHHH", 2, 0x03, 1, 0x08048000, 0, 0, 0, 52, 32, 0, 40, 0, 0))
     r32 = binary_triage.triage_binary(e32)
-    assert r32["is_elf"] and r32["elf"]["bits"] == 32
+    check(r32["is_elf"] and r32["elf"]["bits"] == 32, "ELF32 not recognized")
     txt = work / "plain.txt"
     txt.write_text("plain text printf gets", encoding="utf-8")
     rt = binary_triage.triage_binary(txt)
-    assert (not rt["is_elf"]) and rt["interesting_symbols"] == []
-    return "PASS", "elf32_52B=OK, plain_text_no_false_symbol=OK"
+    check((not rt["is_elf"]) and rt["interesting_symbols"] == [], "plain text produced a false symbol")
+    return CaseResult("elf32_52B=OK, plain_text_no_false_symbol=OK")
 
 
-def case_6_kb_section_quality_and_zero_fence_bugs(work: Path) -> Tuple[str, str]:
-    """C6（Q02 / K01）：全库 100 篇专题 0 个代码块内异常起点 + 首条精确章节与负例检查。"""
+def case_6_kb_section_quality_and_zero_fence_bugs(work: Path) -> CaseResult:
+    """C6：以各专项入口的本地链接为清单，核对专题、围栏与检索。"""
     skills = ["ctf-ai-osint", "ctf-crypto", "ctf-forensics", "ctf-misc", "ctf-pwn", "ctf-reverse", "ctf-web"]
     bad_starts = 0
     doc_cnt = 0
     for s in skills:
-        for md in (REPO_ROOT / s).glob("*.md"):
-            if md.name == "SKILL.md":
-                continue
+        folder = REPO_ROOT / s
+        index = (folder / "SKILL.md").read_text(encoding="utf-8")
+        # Only sibling topics belong to this skill. Cross-skill links are references.
+        expected = set(re.findall(r"\]\((?:\./)?([^/()\s#]+\.md)(?:#[^)]*)?\)", index))
+        actual = {p.name for p in folder.glob("*.md") if p.is_file() and p.name != "SKILL.md"}
+        check(bool(expected), f"{s}: empty topic index")
+        check(expected == actual, f"{s}: missing={sorted(expected - actual)}, unlisted={sorted(actual - expected)}")
+        for name in sorted(actual):
+            md = folder / name
             doc_cnt += 1
             lines = md.read_text(encoding="utf-8").splitlines()
             fence_lines = set()
@@ -184,7 +207,7 @@ def case_6_kb_section_quality_and_zero_fence_bugs(work: Path) -> Tuple[str, str]
             for sec in secs:
                 if sec["start_line"] in fence_lines:
                     bad_starts += 1
-    assert doc_cnt == 100 and bad_starts == 0
+    check(bad_starts == 0, f"sections starting in fenced blocks: {bad_starts}")
 
     # 严格核对首条具体章节标题 + 行号 + 负例为空
     expectations = [
@@ -194,15 +217,18 @@ def case_6_kb_section_quality_and_zero_fence_bugs(work: Path) -> Tuple[str, str]
         ("原型链污染", "ctf-web", "ctf-web/node-and-prototype.md", "Prototype Pollution"),
         ("格密码", "ctf-crypto", "ctf-crypto/lattice-and-lwe.md", "Lattice"),
     ]
+    matched = 0
     for q, sk, exp_file, exp_title_sub in expectations:
         hits = kb_search.search_kb(q, root=REPO_ROOT, skill=sk, top_k=3)
         combined = f"{hits[0]['title']} {hits[0].get('parent_title', '')}".lower() if hits else ""
-        assert hits and hits[0]["file"] == exp_file and exp_title_sub.lower() in combined, f"failed on {q}: {hits[:1]}"
-    assert kb_search.search_kb("nonexistent_alien_query_000", root=REPO_ROOT) == []
-    return "PASS", f"docs={doc_cnt}, fence_bad_starts=0, precision_checks=5/5, negative=OK"
+        check(hits and hits[0]["file"] == exp_file and exp_title_sub.lower() in combined, f"failed on {q}: {hits[:1]}")
+        matched += 1
+    negative = kb_search.search_kb("nonexistent_alien_query_000", root=REPO_ROOT)
+    check(not negative, "unexpected result for unknown query")
+    return CaseResult(f"docs={doc_cnt}, fence_bad_starts={bad_starts}, precision_checks={matched}/{len(expectations)}, negative_hits={len(negative)}")
 
 
-def case_7_all_7_cli_subcommands_unrelated_cwd(work: Path) -> Tuple[str, str]:
+def case_7_all_7_cli_subcommands_unrelated_cwd(work: Path) -> CaseResult:
     """C7（Q03）：在完全无关工作目录用带超时的子进程实跑全部 7 个子命令及错误退出码契约。"""
     sample_png = work / "cli_sample.png"
     sample_png.write_bytes(_build_real_png(8, 2, b"", fake_h=2, extra=b""))
@@ -222,7 +248,7 @@ def case_7_all_7_cli_subcommands_unrelated_cwd(work: Path) -> Tuple[str, str]:
         ("bad_top", ["search", "test", "--top", "-1"], 2),
         ("bad_skill", ["search", "test", "--skill", "missing_dir"], 2),
     ]
-    env = __import__("os").environ.copy()
+    env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     for label, args, expect_rc in commands:
@@ -235,11 +261,19 @@ def case_7_all_7_cli_subcommands_unrelated_cwd(work: Path) -> Tuple[str, str]:
             timeout=15,
             env=env,
         )
-        assert p.returncode == expect_rc, f"{label} expected rc={expect_rc}, got {p.returncode}: {p.stderr}"
-    return "PASS", f"all {len(commands)} CLI subprocess checks (7 tools + 2 error contracts) OK"
+        check(p.returncode == expect_rc, f"{label} expected rc={expect_rc}, got {p.returncode}: {p.stderr}")
+        payload = json.loads(p.stderr if expect_rc else p.stdout)
+        check(payload["ok"] is (expect_rc == 0), f"{label}: invalid success flag")
+        if expect_rc:
+            check(payload["error"]["exit_code"] == expect_rc, f"{label}: inconsistent error")
+        elif label == "search":
+            check(payload["results"][0]["file"] == "ctf-misc/audio.md", "missing audio.md search hit")
+        elif label == "rsa":
+            check(payload["solved"] and payload["plaintext_int"] == "42", "unexpected numeric result")
+    return CaseResult(f"all {len(commands)} CLI subprocess checks OK")
 
 
-REGISTRY: List[Tuple[str, Callable[[Path], Tuple[str, str]]]] = [
+REGISTRY: List[Tuple[str, Callable[[Path], CaseResult]]] = [
     ("C1 Real PNG Chain + Pseudo-ZIP", case_1_real_png_chain_and_pseudo_zip),
     ("C2 RSA Verified + Rejection", case_2_crypto_rsa_verified_and_rejected),
     ("C3 Codec Full-Match + Original", case_3_codec_full_match_and_original_priority),
@@ -250,10 +284,34 @@ REGISTRY: List[Tuple[str, Callable[[Path], Tuple[str, str]]]] = [
 ]
 
 
+def run_case(index: int, work: Path, timeout: int) -> CaseResult:
+    # Isolate each group so one stalled case cannot block the rest.
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), "--worker", str(index)],
+        cwd=work, capture_output=True, encoding="utf-8", timeout=timeout,
+        env={**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1",
+             "PYTHONOPTIMIZE": str(sys.flags.optimize)},
+    )
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or f"worker exited {result.returncode}")
+    return CaseResult(**json.loads(result.stdout))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="CTF-Agent-skills 离线回归验收基准（不推算比赛解题率）")
     parser.add_argument("--json-out", type=Path, default=None, help="可选：保存结构化 JSON 回归报告路径")
+    parser.add_argument("--case-timeout", type=int, default=60, help="每组回归的超时秒数，默认 60")
+    parser.add_argument("--worker", type=int, choices=range(1, len(REGISTRY) + 1), help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.case_timeout <= 0:
+        parser.error("--case-timeout must be positive")
+    if not REGISTRY:
+        parser.error("no benchmark cases registered")
+    if args.worker is not None:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as folder:
+            result = REGISTRY[args.worker - 1][1](Path(folder))
+        print(json.dumps(asdict(result)))
+        return 0
 
     t_all = time.perf_counter()
     results: List[Dict[str, Any]] = []
@@ -261,18 +319,23 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory() as tmp:
         root_work = Path(tmp)
-        for idx, (name, fn) in enumerate(REGISTRY, 1):
+        for idx, (name, _) in enumerate(REGISTRY, 1):
             case_dir = root_work / f"case_{idx:02d}"
             case_dir.mkdir(parents=True, exist_ok=True)
             t0 = time.perf_counter()
             try:
-                status, detail = fn(case_dir)
+                result = run_case(idx, case_dir, args.case_timeout)
+                status = "PASS"
+            except subprocess.TimeoutExpired:
+                status, result = "FAIL", CaseResult(f"timeout after {args.case_timeout}s")
             except Exception as exc:
-                status, detail = "FAIL", f"{type(exc).__name__}: {exc}"
+                status, result = "FAIL", CaseResult(f"{type(exc).__name__}: {exc}")
             dt = round(time.perf_counter() - t0, 4)
-            counts[status] = counts.get(status, 0) + 1
-            results.append({"id": f"C{idx}", "name": name, "status": status, "elapsed_sec": dt, "detail": detail})
-            print(f"[{status}] {name} ({dt:.3f}s) -> {detail}")
+            counts[status] += 1
+            results.append({"id": f"C{idx}", "name": name, "status": status, "elapsed_sec": dt, **asdict(result)})
+            print(f"[{status}] {name} ({dt:.3f}s) -> {result.detail}")
+            for feature, value in result.optional_checks.items():
+                print(f"  [optional] {feature}={value}")
 
     summary = {
         "suite_version": "5.0",

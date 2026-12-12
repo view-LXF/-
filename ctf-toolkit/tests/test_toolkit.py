@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -109,6 +110,51 @@ def build_minimal_elf32() -> bytes:
 
 class TestCTFToolkitHardened(unittest.TestCase):
     """全面回归验证全部关键修复项与实测反例。"""
+
+    def run_cli(self, *args, expected=0):
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(TOOLKIT_DIR / "ctf_cli.py"), *args],
+            capture_output=True, encoding="utf-8", timeout=20,
+        )
+        self.assertEqual(proc.returncode, expected, proc.stderr)
+        payload = json.loads(proc.stderr if expected else proc.stdout)
+        self.assertIs(payload["ok"], expected == 0)
+        if expected:
+            self.assertEqual(proc.stdout, "")
+            self.assertEqual(payload["error"]["exit_code"], expected)
+        return payload
+
+    def test_cli_error_contract(self):
+        for cmd in ("file", "png", "search", "codec", "rsa", "elf", "hid"):
+            with self.subTest(cmd=cmd):
+                result = self.run_cli(cmd, "--no-such-option", expected=2)
+                self.assertEqual(result["error"]["type"], "usage_error")
+        for top in ("abc", "-1"):
+            with self.subTest(top=top):
+                result = self.run_cli("search", "test", "--top", top, expected=2)
+                self.assertEqual(result["error"]["type"], "usage_error")
+
+    def test_readme_numeric_example(self):
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        examples = re.findall(r'^python3? "\$CLI" (rsa .+)$', readme, re.M)
+        self.assertEqual(len(examples), 2)
+        for example in examples:
+            result = self.run_cli(*shlex.split(example))
+            self.assertTrue(result["solved"])
+            self.assertEqual(result["plaintext_int"], "42")
+
+    def test_requested_export_requires_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp) / "test.png", Path(tmp) / "tail.bin"
+            raw = build_real_rgb_png(8, 2)
+            src.write_bytes(raw)
+            args = ("file", str(src), "--extract-tail", str(dst))
+            self.assertEqual(self.run_cli("file", str(src))["png_info"]["tail_bytes"], 0)
+            self.assertEqual(self.run_cli(*args, expected=3)["error"]["type"], "no_tail_data")
+            self.assertFalse(dst.exists())
+            src.write_bytes(raw + b"extra")
+            self.assertEqual(self.run_cli(*args)["png_info"]["extracted_tail_path"], str(dst))
+            self.assertEqual(dst.read_bytes(), b"extra")
 
     def test_F01_path_conflict_and_existing_output_protection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -342,7 +388,15 @@ class TestCTFToolkitHardened(unittest.TestCase):
         self.assertEqual(kb_m[0]["file"], "ctf-forensics/peripheral-capture.md")
         self.assertEqual(kb_m[0]["start_line"], 15)
         self.assertEqual(kb_morse[0]["file"], "ctf-misc/audio.md")
-        self.assertEqual(kb_morse[0]["start_line"], 70)
+        hit = kb_morse[0]
+        self.assertEqual(hit["start_line"], 70)
+        lines = (REPO_ROOT / hit["file"]).read_text(encoding="utf-8").splitlines()
+        section = lines[hit["start_line"] - 1:hit["end_line"]]
+        self.assertIn(hit["title"], section[0])
+        self.assertTrue(0 < len(hit["preview"]) <= 2)
+        for snippet in hit["preview"]:
+            self.assertLessEqual(len(snippet), 140)
+            self.assertIn(snippet, "\n".join(section))
         self.assertEqual(kb_search.search_kb("totally_unrelated_xyz_987654", root=REPO_ROOT), [])
 
         # K04: 越界目录、不存在技能、负数 top 必须抛出 ToolkitError
@@ -394,9 +448,8 @@ class TestCTFToolkitHardened(unittest.TestCase):
             q_files = list((state / "quarantine").glob("*"))
             self.assertEqual(len(q_files), 2)
 
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell 安装测试")
     def test_I01_I02_I03_installer_conflict_and_rollback_sandbox(self) -> None:
-        if os.name != "nt":
-            return
         installer = REPO_ROOT / "install.ps1"
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)

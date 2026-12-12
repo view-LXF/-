@@ -6,7 +6,6 @@
 - C04: 支持含中文 UTF-8 解码与单字符 Flag，提供 --case-sensitive / --regex，文件解码错误显式告警；
 - L03/L04: 透明报告深度/链数/长度预算及停止原因，非法参数返回非零退出码。
 """
-import argparse
 import base64
 import html
 import json
@@ -21,7 +20,7 @@ TOOLKIT_DIR = Path(__file__).resolve().parent
 if str(TOOLKIT_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLKIT_DIR))
 
-from _common import EXIT_OK, EXIT_USAGE_ERROR, ToolkitError, emit_error  # noqa: E402
+from _common import EXIT_OK, EXIT_USAGE_ERROR, ToolkitError, ToolkitParser, emit_error  # noqa: E402
 
 BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 DEFAULT_FLAG_PATTERN = r"(?:flag|ctf|dasctf|nssctf|picoctf|htb|bjd|sctf|iscc)\{[^\s\}]{1,120}\}"
@@ -393,7 +392,7 @@ def analyze_text(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CTF 多层编码与古典密码自动解析工具（原文优先 + 全量匹配 + 预算透明）")
+    parser = ToolkitParser(description="CTF 多层编码与古典密码自动解析工具（原文优先 + 全量匹配 + 预算透明）")
     parser.add_argument("target", help="输入文件路径或直接传入文本（配合 --text）")
     parser.add_argument("--text", action="store_true", help="将 target 作为原始字符串而非文件路径解析")
     parser.add_argument("--prefix", default=None, help="自定义 Flag 前缀（例如 DASCTF、CWNU）")

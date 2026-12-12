@@ -30,9 +30,9 @@
 
 ---
 
-## 一键安全安装与升级（原子切换 + 备份 + 失败自动回滚）
+## 安装与升级
 
-安装脚本会自动检查源目标重叠与符号链接越界、先在暂存目录完成 9 入口 + 7 子命令跨目录预检、备份已有同名目录，任何失败自动恢复旧版本与原环境变量，且不修改无关技能（如本机另装的 `ctf-anti-ai-trap`）。
+安装器先在暂存目录检查 9 个技能入口和 7 个子命令，再按目录备份并替换同名项。请暂停使用这些技能后再升级，切换期间可能同时看到新旧版本。脚本捕获到切换或复检错误时会尝试回滚。断电、进程被终止或文件被锁定时可能需要从备份手动恢复。升级前请另存本地改动，完成后核对安装日志和备份路径。
 
 ### Windows PowerShell
 ```powershell
@@ -64,15 +64,15 @@ bash ./install.sh "$HOME/custom-skills"
 ```powershell
 $CLI = if ($env:CTF_TOOLKIT) { Join-Path $env:CTF_TOOLKIT "ctf_cli.py" } else { Join-Path $env:USERPROFILE ".gemini\config\skills\ctf-toolkit\ctf_cli.py" }
 
-# 1. 双语精准检索（返回完整 CommonMark 章节、精确行号与文档顶部现代替代护栏）
+# 1. 双语精准检索（返回标题、行号和预览，按起止行号读取原文）
 python "$CLI" search "原型链污染" --skill ctf-web --top 3
 python "$CLI" search "摩尔斯电码" --skill ctf-misc --top 3
 
 # 2. 无副作用单步编码解码演示
 python "$CLI" codec --text "ZmxhZ3tkZW1vX29rfQ=="
 
-# 3. 常规 RSA 独立验算演示（e=3, m=42, n=3233, c=2401）
-python "$CLI" rsa --n 3233 --e 3 --c 2401
+# 3. 常规 RSA 独立验算演示（e=17, m=42, n=3233, c=2557）
+python "$CLI" rsa --n 3233 --e 17 --c 2557
 
 # 4. 本地附件诊断（输出必须指向新文件，原件绝不被覆盖）
 python "$CLI" file .\sample.png --extract-tail .\work\tail.bin
@@ -87,9 +87,16 @@ CLI="${CTF_TOOLKIT:-$HOME/.gemini/config/skills/ctf-toolkit}/ctf_cli.py"
 
 python3 "$CLI" search "鼠标流量" --skill ctf-forensics --top 3
 python3 "$CLI" codec --text "ZmxhZ3tkZW1vX29rfQ=="
-python3 "$CLI" rsa --n 3233 --e 3 --c 2401
+python3 "$CLI" rsa --n 3233 --e 17 --c 2557
 python3 "$CLI" file ./sample.png --extract-tail ./work/tail.bin
 ```
+
+### 如何判断命令结果
+
+- 参数错误的退出码为 2，标准错误流返回 JSON。读取 `error.type` 和 `error.exit_code`，自动调用时不要启用 `--debug`。
+- 检索结果中的 `preview` 最多两条，每条最多 140 个字符。使用 `file` 结合 `start_line` 和 `end_line` 读取原文（从 1 开始，包含两端）。
+- RSA 示例应返回 `solved=true` 和 `plaintext_int="42"`。命令正常退出只表示执行完成，调用方仍需检查求解状态。
+- 文件诊断可正常报告零尾部字节。显式请求 `--extract-tail` 而 PNG 没有附加数据时返回 `no_tail_data`（退出码 3），不创建文件。成功导出后读取 `png_info.extracted_tail_path`。尾部导出和 ZIP 修复分两次调用。
 
 ### B. 源码维护者（在仓库根目录运行全套校验与回归）
 
@@ -99,12 +106,16 @@ python3 "$CLI" file ./sample.png --extract-tail ./work/tail.bin
 ```powershell
 $env:PYTHONUTF8 = "1"
 $env:PYTHONDONTWRITEBYTECODE = "1"
-python .\ctf-toolkit\tests\test_toolkit.py
+python -m unittest -v test_suite
 python .\benchmark\run_benchmark.py --json-out .\work\bench_report.json
 ```
 
 **Linux / macOS：**
 ```bash
-PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 python3 ./ctf-toolkit/tests/test_toolkit.py
+PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_suite
 PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 python3 ./benchmark/run_benchmark.py --json-out ./work/bench_report.json
 ```
+
+根目录也支持 `python -m unittest discover`。显式运行 `test_suite` 时，未收集到用例会报错。Windows 和 Unix 各自运行本平台的安装测试，另一平台的测试明确标记为跳过。
+
+回归脚本按专项入口中的同目录 Markdown 链接核对专题文件。增删专题时同步更新入口。每组在独立进程中运行，默认限时 60 秒，可用 `--case-timeout` 调整。C1 的 `optional_checks.png_bitplanes` 区分位平面命中和缺少 Pillow 的情况。Python 优化模式也会执行验收检查。

@@ -5,7 +5,6 @@
 - B03: 区分 ELF32（>=52B）与 ELF64（>=64B）头长，完整校验程序头/节表条目大小与边界；
 - L01: 流式分块扫描字符串与编译器特征（带重叠窗口），不整体拼接大字符串，报告扫描覆盖范围。
 """
-import argparse
 import json
 import re
 import struct
@@ -17,7 +16,7 @@ TOOLKIT_DIR = Path(__file__).resolve().parent
 if str(TOOLKIT_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLKIT_DIR))
 
-from _common import EXIT_OK, EXIT_USAGE_ERROR, ToolkitError, emit_error  # noqa: E402
+from _common import EXIT_OK, EXIT_USAGE_ERROR, ToolkitError, ToolkitParser, emit_error  # noqa: E402
 
 ELF_MACHINES = {
     0x03: "x86 (i386)",
@@ -390,7 +389,7 @@ def triage_binary(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CTF ELF 二进制离线静态体检工具（证据分层 + 分页线索 + 流式扫描）")
+    parser = ToolkitParser(description="CTF ELF 二进制离线静态体检工具（证据分层 + 分页线索 + 流式扫描）")
     parser.add_argument("binary", type=Path, help="目标二进制文件路径（只读）")
     parser.add_argument("--offset", type=int, default=0, help="高信号字符串分页起始索引（默认 0）")
     parser.add_argument("--limit", type=int, default=80, help="每页最多返回高信号字符串条数（默认 80）")

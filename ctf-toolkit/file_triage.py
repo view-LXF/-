@@ -6,7 +6,6 @@
 - F04: 全局偏移排序内嵌签名并汇报总数与截断状态，准确区分已知格式与扩展名冲突；
 - L01: 大文件自动分块流式计算熵、零字节率与内嵌签名，明确报告扫描覆盖范围。
 """
-import argparse
 import json
 import math
 import struct
@@ -26,6 +25,7 @@ from _common import (  # noqa: E402
     EXIT_RUNTIME_ERROR,
     EXIT_USAGE_ERROR,
     ToolkitError,
+    ToolkitParser,
     atomic_write_bytes,
     emit_error,
     validate_output_path,
@@ -419,6 +419,9 @@ def triage_file(
             overwrite=overwrite,
         )
 
+    if extract_tail_to is not None and fix_zip_to is not None:
+        raise ToolkitError("尾部导出和 ZIP 修复需分步执行", "usage_error", EXIT_USAGE_ERROR)
+
     stats = stream_stats_and_embedded(path, max_scan_bytes=max_scan_bytes, max_hits=max_hits)
     magic = detect_magic(stats["head_bytes"])
     ext = path.suffix.lower()
@@ -451,6 +454,11 @@ def triage_file(
     if not stats["complete"]:
         advice.append(f"文件超出默认扫描上限，仅扫描前 {stats['bytes_scanned']} / {stats['file_size']} 字节（可用 --max-bytes 扩大）。")
 
+    if extract_tail_to is not None and png_info is None:
+        if magic == "PNG":
+            raise ToolkitError("PNG 超出结构检查预算，未导出", "png_not_scanned", EXIT_RUNTIME_ERROR)
+        raise ToolkitError("--extract-tail 仅适用于 PNG", "usage_error", EXIT_USAGE_ERROR)
+
     if png_info is not None:
         if png_info.get("ihdr_crc_valid") is False:
             advice.append("PNG IHDR CRC 校验失败：可能修改了宽高，建议运行 ctf_cli.py png 修复。")
@@ -474,6 +482,8 @@ def triage_file(
                     overwrite=overwrite,
                 )
                 png_info["extracted_tail_path"] = str(extract_tail_to)
+        elif extract_tail_to is not None:
+            raise ToolkitError("PNG 无尾部数据可导出", "no_tail_data", EXIT_RUNTIME_ERROR)
 
     if zip_info is not None:
         if zip_info.get("suspected_pseudo_encryption"):
@@ -532,7 +542,7 @@ def triage_file(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CTF 文件魔数/熵/内嵌签名/PNG严格尾部/ZIP真实目录伪加密分诊工具")
+    parser = ToolkitParser(description="CTF 文件魔数/熵/内嵌签名/PNG严格尾部/ZIP真实目录伪加密分诊工具")
     parser.add_argument("file", type=Path, help="待分析的目标文件路径（只读）")
     parser.add_argument("--extract-tail", type=Path, default=None, help="将 PNG 可信 IEND 尾部数据导出到新文件")
     parser.add_argument("--fix-zip", type=Path, default=None, help="将经真实目录核实并校验 CRC 的伪加密修复副本写入新文件")

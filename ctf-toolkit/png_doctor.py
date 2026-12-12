@@ -7,7 +7,6 @@
 - G04: 完整按规范解析 tEXt/zTXt/iTXt（含压缩中文），限制解压炸弹上限并报告截断与完整性；
 - L02: 按行分批扫描位平面，不一次性全图转列表，明确报告像素/通道/位覆盖范围。
 """
-import argparse
 import io
 import json
 import re
@@ -25,6 +24,7 @@ from _common import (  # noqa: E402
     EXIT_OK,
     EXIT_USAGE_ERROR,
     ToolkitError,
+    ToolkitParser,
     atomic_write_bytes,
     atomic_write_text,
     emit_error,
@@ -473,7 +473,7 @@ def diagnose_png(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CTF PNG 诊断、文本块解析、IHDR CRC 宽高修复与预算内位平面扫描器")
+    parser = ToolkitParser(description="CTF PNG 诊断、文本块解析、IHDR CRC 宽高修复与预算内位平面扫描器")
     parser.add_argument("file", type=Path, help="目标 PNG 文件路径（只读）")
     parser.add_argument("--fix-out", type=Path, default=None, help="IHDR CRC 爆破命中后输出修复 PNG 的新路径")
     parser.add_argument("--dump-texts-dir", type=Path, default=None, help="将全部完整 tEXt/zTXt/iTXt 文本导出到指定目录")

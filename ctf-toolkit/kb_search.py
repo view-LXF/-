@@ -6,7 +6,6 @@
 - K04: 严格校验 --root / --skill 边界（防越界、防不存在目录静默返回0）与 --top > 0；
 - D03: 切片自动附带文档顶部的 AI 现代工具替代护栏与父章节标题，防止切片丢失前提。
 """
-import argparse
 import json
 import os
 import re
@@ -18,7 +17,7 @@ TOOLKIT_DIR = Path(__file__).resolve().parent
 if str(TOOLKIT_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLKIT_DIR))
 
-from _common import EXIT_OK, EXIT_USAGE_ERROR, ToolkitError, emit_error  # noqa: E402
+from _common import EXIT_OK, EXIT_USAGE_ERROR, ToolkitError, ToolkitParser, emit_error  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -413,7 +412,7 @@ def search_kb(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CTF 弹药库精准章节与行号检索器（CommonMark 围栏感知 + 中英双语分层排序）")
+    parser = ToolkitParser(description="CTF 弹药库精准章节与行号检索器（CommonMark 围栏感知 + 中英双语分层排序）")
     parser.add_argument("query", help="检索关键词（支持中文、英文或多词空格分隔）")
     parser.add_argument("--skill", default=None, help="限定在某个技能目录内搜索（如 ctf-web / ctf-crypto）")
     parser.add_argument("--top", type=int, default=8, help="返回最多结果条数（必须为正整数，默认 8）")
