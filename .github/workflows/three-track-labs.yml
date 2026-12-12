@@ -37,6 +37,8 @@ jobs:
           objdump --version | head -n 1
       - name: Run three-track labs and new skill doc tests
         run: python -m unittest -v benchmark/labs/test_labs.py
+      - name: Run realistic Web/Pwn/VM-RE target tests
+        run: python -m unittest -v benchmark/labs/test_realistic.py
       - name: Run toolkit unit tests
         run: python ctf-toolkit/tests/test_toolkit.py
       - name: Run offline benchmark regression

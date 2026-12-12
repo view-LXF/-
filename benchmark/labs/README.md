@@ -51,4 +51,14 @@ python3 benchmark/labs/lab.py grade ./work/answers_native.json --native --seed 2
 - **运行自动化自测**：
   ```bash
   python3 -m unittest -v benchmark/labs/test_labs.py
+  python3 -m unittest -v benchmark/labs/test_realistic.py
   ```
+
+---
+
+## 真实赛场原型靶标子集（`realistic/`）
+
+除上述参数化盲测生成器外，`realistic/` 目录额外提供一组面向真机源码审计、ELF 保护矩阵体检与复杂逆向化简的原型靶标：
+- `realistic/web_service.py`：完整多接口服务端订单/优惠券/租户导出源码（含漏洞版与修复版对照：终态退券、跨租户 IDOR + 路径穿越、负数量与回调漏签金额）。
+- `realistic/pwn_targets/`：`stack_audit.c` 与 `heap_menu_audit.c`，在 Linux 下分别编译为全保护（PIE/Canary/NX/Full RELRO）与弱保护（No-PIE/Partial RELRO）真实 ELF，用于端到端实测 `ctf-toolkit/binary_triage.py` 的保护位与符号表识别准确性。
+- `realistic/re_vm/mba_vm.c`：内嵌 MBA（Mixed Boolean-Arithmetic）算术混淆的自定义字节码虚拟机 C 源码，在 Linux 下编译为真实 ELF 并验证静态提取字节码、MBA 化简与完整逆向还原。
