@@ -96,6 +96,8 @@ python3 "$CLI" file ./sample.png --extract-tail ./work/tail.bin
 - 参数错误的退出码为 2，标准错误流返回 JSON。读取 `error.type` 和 `error.exit_code`，自动调用时不要启用 `--debug`。
 - 检索结果中的 `preview` 最多两条，每条最多 140 个字符。使用 `file` 结合 `start_line` 和 `end_line` 读取原文（从 1 开始，包含两端）。
 - RSA 示例应返回 `solved=true` 和 `plaintext_int="42"`。命令正常退出只表示执行完成，调用方仍需检查求解状态。
+- 工具箱默认不覆盖已存在的结果。并发写入同一路径时只保留最先成功写入的结果，后续写入返回退出码 4。Linux 和 macOS 的默认写入需要目标文件系统支持硬链接，不支持时会返回 `output_publish_error`，请改用支持硬链接的目录。
+- ZIP 目录按条目的 UTF-8 标志解码文件名，未设置标志时采用 CP437。对使用其他本地编码且未标记的旧压缩包，文件名仍有可能显示不准确。
 - 文件诊断可正常报告零尾部字节。显式请求 `--extract-tail` 而 PNG 没有附加数据时返回 `no_tail_data`（退出码 3），不创建文件。成功导出后读取 `png_info.extracted_tail_path`。尾部导出和 ZIP 修复分两次调用。
 - PNG 诊断的 `image_complete` 要求各块 CRC 均通过，实际解码状态另见 `orig_image_readable`。修复图片和文本导出的路径不能重合，即使启用 `--overwrite` 也会拒绝冲突。
 - `hid --csv-out` 仅适用于 `--mode mouse`，其他模式请求 CSV 会返回参数错误。

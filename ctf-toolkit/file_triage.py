@@ -192,6 +192,8 @@ def inspect_png_strict(data: bytes) -> Optional[Dict[str, Any]]:
 
     pos = 8
     chunk_count = 0
+    has_idat = False
+    all_crc_valid = True
     iend_found = False
     iend_valid = False
     tail_offset: Optional[int] = None
@@ -209,6 +211,10 @@ def inspect_png_strict(data: bytes) -> Optional[Dict[str, Any]]:
         stored_crc = struct.unpack(">I", data[cdata_end : cdata_end + 4])[0]
         calc_crc = zlib.crc32(ctype + cdata) & 0xFFFFFFFF
         chunk_count += 1
+        if ctype == b"IDAT":
+            has_idat = True
+        if stored_crc != calc_crc:
+            all_crc_valid = False
         next_pos = cdata_end + 4
 
         if ctype == b"IEND":
@@ -222,7 +228,9 @@ def inspect_png_strict(data: bytes) -> Optional[Dict[str, Any]]:
     tail_magic = detect_magic(data[tail_offset : tail_offset + 64]) if (iend_valid and tail_offset is not None and tail_len > 0) else None
 
     return {
-        "valid_structure": iend_valid and parse_error is None,
+        "valid_structure": has_idat and all_crc_valid and iend_valid and parse_error is None,
+        "has_idat": has_idat,
+        "all_chunk_crc_valid": all_crc_valid and parse_error is None,
         "width": width,
         "height": height,
         "ihdr_crc_valid": stored_ihdr_crc == calc_ihdr_crc,
@@ -307,7 +315,9 @@ def inspect_zip_strict(data: bytes) -> Optional[Dict[str, Any]]:
             inconsistent = True
             break
         name_bytes = data[pos + 46 : pos + 46 + name_len]
-        entry_name = name_bytes.decode("utf-8", errors="replace")
+        # Match zipfile's default for legacy names when the UTF-8 flag is unset.
+        encoding = "utf-8" if cd_flag & 0x800 else "cp437"
+        entry_name = name_bytes.decode(encoding, errors="replace")
 
         if lfh_offset + 30 > cd_offset or data[lfh_offset : lfh_offset + 4] != b"PK\x03\x04":
             inconsistent = True

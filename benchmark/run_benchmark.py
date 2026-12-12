@@ -190,7 +190,8 @@ def case_6_kb_section_quality_and_zero_fence_bugs(work: Path) -> CaseResult:
         for name in sorted(actual):
             md = folder / name
             doc_cnt += 1
-            lines = md.read_text(encoding="utf-8").splitlines()
+            with md.open(encoding="utf-8-sig") as stream:
+                lines = [line.rstrip("\n") for line in stream]
             fence_lines = set()
             in_f, fc, fl = False, "", 0
             for ln_no, ln in enumerate(lines, 1):

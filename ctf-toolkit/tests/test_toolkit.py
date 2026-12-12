@@ -32,7 +32,7 @@ import kb_search  # noqa: E402
 import png_doctor  # noqa: E402
 import rsa_triage  # noqa: E402
 import usb_hid_decode  # noqa: E402
-from _common import EXIT_PATH_CONFLICT, ToolkitError  # noqa: E402
+from _common import EXIT_PATH_CONFLICT, ToolkitError, atomic_write_bytes  # noqa: E402
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -232,6 +232,75 @@ class TestCTFToolkitHardened(unittest.TestCase):
             self.assertFalse(out.exists())
             self.run_cli(*args, "--mode", "mouse")
             self.assertTrue(out.is_file())
+
+    def test_late_output_conflict_preserves_first_writer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "report.bin"
+
+            def publish_other_result(staged):
+                self.assertEqual(staged.read_bytes(), b"second")
+                out.write_bytes(b"first")
+
+            with self.assertRaises(ToolkitError) as conflict:
+                atomic_write_bytes(out, b"second", validator=publish_other_result)
+            self.assertEqual(conflict.exception.exit_code, EXIT_PATH_CONFLICT)
+            self.assertEqual(conflict.exception.error_type, "output_exists")
+            self.assertEqual(out.read_bytes(), b"first")
+            self.assertEqual(list(out.parent.iterdir()), [out])
+            atomic_write_bytes(out, b"replacement", overwrite=True)
+            self.assertEqual(out.read_bytes(), b"replacement")
+
+    def test_file_and_png_agree_on_incomplete_images(self):
+        png = build_real_rgb_png()
+        bad_crc = bytearray(png)
+        bad_crc[-13] ^= 1
+        for sample, expected in [(png, True), (png[:33] + png[-12:], False), (bytes(bad_crc), False)]:
+            with self.subTest(length=len(sample), expected=expected):
+                info = file_triage.inspect_png_strict(sample)
+                self.assertEqual(info["valid_structure"], expected)
+                self.assertEqual(info["valid_structure"], png_doctor.parse_png_structure(sample)["image_complete"])
+                self.assertTrue(info["iend_trusted"])  # boundary and image integrity are separate
+
+    def test_zip_names_use_per_entry_encoding(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            archive.writestr("cafe.txt", b"notes")
+            archive.writestr("目录/说明.txt", b"info")
+        raw = buf.getvalue().replace(b"cafe.txt", b"caf\x82.txt")
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            expected = archive.namelist()
+        self.assertEqual(expected, ["café.txt", "目录/说明.txt"])
+        info = file_triage.inspect_zip_strict(raw)
+        self.assertEqual([entry["name"] for entry in info["entries"]], expected)
+
+    def test_markdown_preserves_physical_lines_and_attached_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            md = Path(tmp) / "doc.md"
+            md.write_bytes("\ufeff# Intro\r\nA\u2028B\r\n## C#\r\nBody\r\n### More ###\r\n".encode("utf-8"))
+            sections, _ = kb_search.split_markdown_sections(md)
+            self.assertEqual([(s["title"], s["start_line"], s["end_line"]) for s in sections],
+                             [("Intro", 1, 2), ("C#", 3, 4), ("More", 5, 5)])
+            self.assertEqual(sections[1]["parent_title"], "Intro")
+
+    def test_markdown_dividers_and_frontmatter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            md = Path(tmp) / "doc.md"
+            for prefix, title in [("# Intro\nText", "Intro"), ("name: demo\ndescription: sample", None)]:
+                with self.subTest(prefix=prefix):
+                    md.write_text(f"---\n{prefix}\n---\n## End\n", encoding="utf-8")
+                    sections, _ = kb_search.split_markdown_sections(md)
+                    headings = [s["title"] for s in sections if s["heading_level"]]
+                    self.assertEqual(headings, [title, "End"] if title else ["End"])
+                    self.assertEqual(sections[-1]["start_line"], 5)
+
+    def test_search_ignores_directories_with_markdown_suffix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "ctf-example" / "group.md"
+            folder.mkdir(parents=True)
+            (folder / "doc.md").write_text("# Needle\n", encoding="utf-8")
+            hits = kb_search.search_kb("Needle", root=root)
+            self.assertEqual([hit["file"] for hit in hits], ["ctf-example/group.md/doc.md"])
 
     def test_F01_path_conflict_and_existing_output_protection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
