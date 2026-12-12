@@ -226,6 +226,8 @@ def main() -> int:
     parser.add_argument("--debug", action="store_true", help="出错时输出堆栈信息")
     args = parser.parse_args()
 
+    if args.csv_out is not None and args.mode != "mouse":
+        parser.error("--csv-out 仅支持 --mode mouse")
     if not args.input.exists():
         return emit_error(ToolkitError(f"输入文件不存在: {args.input}", "file_not_found", EXIT_USAGE_ERROR), debug=args.debug)
     if args.input.is_dir():

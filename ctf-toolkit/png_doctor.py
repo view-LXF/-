@@ -22,6 +22,7 @@ if str(TOOLKIT_DIR) not in sys.path:
 
 from _common import (  # noqa: E402
     EXIT_OK,
+    EXIT_PATH_CONFLICT,
     EXIT_USAGE_ERROR,
     ToolkitError,
     ToolkitParser,
@@ -43,6 +44,8 @@ def _safe_zlib_decompress(comp: bytes, max_out: int) -> Tuple[Optional[bytes], b
         truncated = len(out) > max_out or bool(decomp.unconsumed_tail)
         if truncated:
             out = out[:max_out]
+        elif not decomp.eof:
+            return None, False, "压缩数据流不完整"
         return out, truncated, None
     except Exception as exc:
         return None, False, str(exc)
@@ -220,7 +223,7 @@ def parse_png_structure(
         "iend_valid": iend_valid,
         "all_chunk_crc_valid": all_crc_valid,
         "tail_bytes_after_iend": tail_bytes,
-        "image_complete": ihdr_present and ihdr_crc_valid and has_idat and iend_valid and parse_error is None,
+        "image_complete": ihdr_present and all_crc_valid and has_idat and iend_valid and parse_error is None,
         "chunks": chunks,
         "text_chunks": texts,
     }
@@ -398,8 +401,9 @@ def diagnose_png(
     if path.is_dir():
         raise ToolkitError(f"输入路径是目录而非文件: {path}", error_type="usage_error", exit_code=EXIT_USAGE_ERROR)
 
+    image_path = None
     if fix_out is not None:
-        validate_output_path(fix_out, input_paths=[path], overwrite=overwrite)
+        image_path = validate_output_path(fix_out, input_paths=[path], overwrite=overwrite)
 
     data = path.read_bytes()
     struct_info = parse_png_structure(data)
@@ -418,22 +422,35 @@ def diagnose_png(
             patched[16:24] = struct.pack(">II", repaired_dims[0], repaired_dims[1])
             repaired_bytes = bytes(patched)
             repaired_readable, repaired_read_err = _check_pillow_readable(repaired_bytes)
-            if fix_out is not None:
-                atomic_write_bytes(fix_out, repaired_bytes, input_paths=[path], overwrite=overwrite)
-                fixed_path_str = str(fix_out)
 
-    # 可选将完整文本块落盘（避免 500 字符预览丢失长文本）
-    dumped_text_files: List[str] = []
+    # 先核对所有目标，再写入首个文件。允许覆盖旧文件不代表两个输出可以共用路径。
+    pending_texts: List[Tuple[Path, str, Dict[str, Any]]] = []
+    image_targets = [fix_out] if fix_out is not None else []
     cleaned_texts: List[Dict[str, Any]] = []
     for idx, t in enumerate(struct_info.get("text_chunks", [])):
         full_txt = t.pop("_full_text", None)
         if dump_texts_dir is not None and full_txt is not None:
             safe_key = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(t.get("key") or "text"))[:40]
             out_txt = dump_texts_dir / f"{idx:02d}_{t['chunk']}_{safe_key}.txt"
-            atomic_write_text(out_txt, full_txt, input_paths=[path], overwrite=overwrite)
-            t["dumped_path"] = str(out_txt)
-            dumped_text_files.append(str(out_txt))
+            text_path = validate_output_path(
+                out_txt, input_paths=[path], other_output_paths=image_targets, overwrite=overwrite,
+            )
+            if image_path is not None and (image_path in text_path.parents or text_path in image_path.parents):
+                raise ToolkitError("图片和文本的输出路径不能互为父目录", "path_conflict", EXIT_PATH_CONFLICT)
+            if dump_texts_dir.exists() and not dump_texts_dir.is_dir():
+                raise ToolkitError("文本导出目标不是目录", "path_conflict", EXIT_PATH_CONFLICT)
+            pending_texts.append((out_txt, full_txt, t))
         cleaned_texts.append(t)
+
+    if fix_out is not None and repaired_bytes is not None:
+        atomic_write_bytes(fix_out, repaired_bytes, input_paths=[path], overwrite=overwrite)
+        fixed_path_str = str(fix_out)
+
+    dumped_text_files: List[str] = []
+    for out_txt, full_txt, entry in pending_texts:
+        atomic_write_text(out_txt, full_txt, input_paths=[path], other_output_paths=image_targets, overwrite=overwrite)
+        entry["dumped_path"] = str(out_txt)
+        dumped_text_files.append(str(out_txt))
 
     # G02 修复：优先扫描已修复后的内存/副本数据，且扫描错误独立记录不吞基础报告
     bitplane_report: Optional[Dict[str, Any]] = None
@@ -456,6 +473,7 @@ def diagnose_png(
         "has_idat": struct_info.get("has_idat", False),
         "iend_found": struct_info.get("iend_found", False),
         "iend_valid": struct_info.get("iend_valid", False),
+        "all_chunk_crc_valid": struct_info.get("all_chunk_crc_valid", False),
         "image_complete": struct_info.get("image_complete", False),
         "orig_image_readable": orig_readable,
         "orig_image_read_error": orig_read_err,

@@ -97,6 +97,8 @@ python3 "$CLI" file ./sample.png --extract-tail ./work/tail.bin
 - 检索结果中的 `preview` 最多两条，每条最多 140 个字符。使用 `file` 结合 `start_line` 和 `end_line` 读取原文（从 1 开始，包含两端）。
 - RSA 示例应返回 `solved=true` 和 `plaintext_int="42"`。命令正常退出只表示执行完成，调用方仍需检查求解状态。
 - 文件诊断可正常报告零尾部字节。显式请求 `--extract-tail` 而 PNG 没有附加数据时返回 `no_tail_data`（退出码 3），不创建文件。成功导出后读取 `png_info.extracted_tail_path`。尾部导出和 ZIP 修复分两次调用。
+- PNG 诊断的 `image_complete` 要求各块 CRC 均通过，实际解码状态另见 `orig_image_readable`。修复图片和文本导出的路径不能重合，即使启用 `--overwrite` 也会拒绝冲突。
+- `hid --csv-out` 仅适用于 `--mode mouse`，其他模式请求 CSV 会返回参数错误。
 
 ### B. 源码维护者（在仓库根目录运行全套校验与回归）
 

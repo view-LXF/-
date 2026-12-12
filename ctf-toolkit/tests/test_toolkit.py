@@ -156,6 +156,83 @@ class TestCTFToolkitHardened(unittest.TestCase):
             self.assertEqual(self.run_cli(*args)["png_info"]["extracted_tail_path"], str(dst))
             self.assertEqual(dst.read_bytes(), b"extra")
 
+    def test_png_conflicting_outputs_never_replace_each_other(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "sample.png"
+            raw = build_real_rgb_png(fake_height=1, extra_chunks=[
+                make_chunk(b"tEXt", b"Title\x00first"), make_chunk(b"tEXt", b"Note\x00second"),
+            ])
+            src.write_bytes(raw)
+            shared = root / "01_tEXt_Note.txt"
+            first = root / "00_tEXt_Title.txt"
+            for overwrite in (False, True):
+                with self.subTest(overwrite=overwrite):
+                    args = ["png", str(src), "--fix-out", str(shared), "--dump-texts-dir", str(root)]
+                    if overwrite:
+                        args.append("--overwrite")
+                    result = self.run_cli(*args, expected=4)
+                    self.assertEqual(result["error"]["type"], "path_conflict")
+                    self.assertFalse(shared.exists())
+                    self.assertFalse(first.exists())
+                    self.assertEqual(src.read_bytes(), raw)
+
+            # Do not create a file at a path also needed as an output directory.
+            result = self.run_cli("png", str(src), "--fix-out", str(shared),
+                                  "--dump-texts-dir", str(shared), expected=4)
+            self.assertEqual(result["error"]["type"], "path_conflict")
+            self.assertFalse(shared.exists())
+
+            # A pre-existing later text file must also prevent earlier outputs.
+            shared.write_bytes(b"keep")
+            fixed = root / "fixed.png"
+            args = ["png", str(src), "--fix-out", str(fixed), "--dump-texts-dir", str(root)]
+            self.run_cli(*args, expected=4)
+            self.assertFalse(fixed.exists())
+            self.assertFalse(first.exists())
+            self.assertEqual(shared.read_bytes(), b"keep")
+            self.run_cli(*args, "--overwrite")
+            self.assertTrue(png_doctor.parse_png_structure(fixed.read_bytes())["image_complete"])
+            self.assertEqual(first.read_bytes(), b"first")
+            self.assertEqual(shared.read_bytes(), b"second")
+
+    def test_png_invalid_data_crc_is_not_complete(self):
+        damaged = bytearray(build_real_rgb_png())
+        damaged[-13] ^= 1  # last IDAT CRC byte, immediately before IEND
+        info = png_doctor.parse_png_structure(damaged)
+        self.assertTrue(info["iend_valid"])
+        self.assertFalse(info["all_chunk_crc_valid"])
+        self.assertFalse(info["image_complete"])
+
+    def test_png_incomplete_compressed_text_is_not_exported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "text.png"
+            stream = zlib.compress(b"hello")
+            src.write_bytes(build_real_rgb_png(extra_chunks=[
+                make_chunk(b"zTXt", b"Note\x00\x00" + stream[:-2]),
+                make_chunk(b"iTXt", b"Note\x00\x01\x00\x00\x00" + stream[:-2]),
+                make_chunk(b"zTXt", b"Full\x00\x00" + stream),
+            ]))
+            report = png_doctor.diagnose_png(src, dump_texts_dir=root)
+            for item in report["text_chunks"][:2]:
+                self.assertTrue(item["error"])
+                self.assertNotIn("dumped_path", item)
+            self.assertEqual(len(report["dumped_text_files"]), 1)
+            self.assertEqual(Path(report["dumped_text_files"][0]).read_bytes(), b"hello")
+
+    def test_csv_output_requires_mouse_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, out = root / "data.txt", root / "out.csv"
+            src.write_text("00:00:00:00\n", encoding="utf-8")
+            args = ("hid", str(src), "--csv-out", str(out))
+            result = self.run_cli(*args, expected=2)
+            self.assertEqual(result["error"]["type"], "usage_error")
+            self.assertFalse(out.exists())
+            self.run_cli(*args, "--mode", "mouse")
+            self.assertTrue(out.is_file())
+
     def test_F01_path_conflict_and_existing_output_protection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
