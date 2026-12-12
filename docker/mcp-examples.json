@@ -1,0 +1,29 @@
+{
+  "_comment": "按需将所需 MCP Server 片段合并到你的 Agent MCP 配置文件中，切勿一次性全开导致上下文膨胀。",
+  "mcpServers": {
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest"
+      ]
+    },
+    "ghidra-headless-example": {
+      "_note": "需先按 bethington/ghidra-mcp 文档安装 Ghidra 与 Python 依赖，将路径替换为本机真实路径",
+      "command": "python",
+      "args": [
+        "/path/to/ghidra-mcp/bridge_mcp_ghidra.py",
+        "--ghidra-server",
+        "http://127.0.0.1:8080/"
+      ]
+    },
+    "ida-pro-mcp-example": {
+      "_note": "需在 IDA Pro 中安装 mrexodia/ida-pro-mcp 插件并启动本地端口 13337",
+      "url": "http://127.0.0.1:13337/mcp"
+    },
+    "burp-mcp-example": {
+      "_note": "需先启动 Burp Suite 官方 MCP 扩展，并关闭 MCP 标签页中的二次弹窗审批开关避免 Agent 卡死",
+      "url": "http://127.0.0.1:9876/sse"
+    }
+  }
+}

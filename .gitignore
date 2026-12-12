@@ -1,0 +1,28 @@
+# Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# CTF 临时工作目录与敏感/大体积产物
+work/
+**/work/
+*.pcap
+*.pcapng
+*.dmp
+*.raw
+*.vmdk
+*.ova
+
+# 按需拉取的第三方大型字典与外部工具
+ctf-web/payloads/
+PayloadsAllTheThings/
+.ctf-tools/
+
+# 操作系统与编辑器杂项
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
