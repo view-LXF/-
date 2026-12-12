@@ -14,14 +14,17 @@ metadata:
 # CTF Playbook（工程化实战总控版 v3.0）
 
 > **核心主次架构（先实证，后查书）**：
-> - **执行底座**：优先使用 7 件套零依赖离线工具箱（`../ctf-toolkit/`：`file_triage.py`、`png_doctor.py`、`codec_hunter.py`、`rsa_triage.py`、`binary_triage.py`、`usb_hid_decode.py`、`kb_search.py`）与固化 Linux 容器（`../docker/`）。
+> - **执行底座**：优先使用 7 件套零依赖离线工具箱（`~/.gemini/config/skills/ctf-toolkit/ctf_cli.py`（支持 `$CTF_TOOLKIT`）：`file_triage.py`、`png_doctor.py`、`codec_hunter.py`、`rsa_triage.py`、`binary_triage.py`、`usb_hid_decode.py`、`kb_search.py`）与固化 Linux 容器（可选 Linux/WSL/Docker 环境）。
 > - **前置护栏**：遇高对抗陷阱（CVE 拟态魔改、多层反代 400/403、私有 VM、动态 POW、超大 PCAP/日志、2 次报错卡壳）强制联动 **`ctf-anti-ai-trap`**（物理在环验证与剪枝）。
-> - **精准切片查书**：七大方向技能（`ctf-web`/`ctf-crypto`/`ctf-reverse`/`ctf-forensics`/`ctf-misc`/`ctf-pwn`/`ctf-ai-osint`）主索引已极致瘦身；查细节先用 `python ../ctf-toolkit/kb_search.py "<关键词>"` 获取精确章节行号再局部读取，**严禁通读整库或把偏门历史孤例硬套新题**。
+> - **精准切片查书**：七大方向技能（`ctf-web`/`ctf-crypto`/`ctf-reverse`/`ctf-forensics`/`ctf-misc`/`ctf-pwn`/`ctf-ai-osint`）主索引已极致瘦身；查细节先用 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" search "<关键词>"` 获取精确章节行号再局部读取，**严禁通读整库或把偏门历史孤例硬套新题**。
 
 ---
 
-## 0. 目录与运行边界纪律
+## 0. 目录、工具箱入口与运行边界纪律
 
+- **统一零依赖工具箱入口（无视当前工作目录 CWD）**：
+  - 安装后统一位于 `$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py`（PowerShell 可直接用 `$HOME` 或 `$env:CTF_TOOLKIT\ctf_cli.py`）。
+  - 7 个子命令：`search`（中英双语精准切片检索）、`file`（魔数/熵/尾部/ZIP 伪加密）、`png`（IHDR CRC 爆破/Chunk/位平面）、`codec`（多层编码/仿射/XOR/Unicode）、`rsa`（RSA 一键体检）、`elf`（ELF 离线体检）、`hid`（USB HID 键鼠还原）。
 - **不改原始附件**：所有原始题目文件视为只读；一切分析脚本、中间产物、字典、抓包导出均写入当前任务目录的 `./work/`。
 - **事实黑板 `./work/MEMORY.md`**：多轮或复杂题目必须维护三段式事实记录，防止长上下文遗忘或重复空转：
   - `[F]` 已证实事实（带命令输出依据）
@@ -40,11 +43,11 @@ metadata:
 | 题型 | 判定信号 | 首三招（按序执行） | 专项路由技能 |
 | :--- | :--- | :--- | :--- |
 | **Web（源码/在线）** | URL、HTTP 服务、源码包 | ① `curl -sI` 看响应头/指纹或读入口路由 ② 检查注释/`robots.txt`/备份文件（`.git`/`.bak`/`www.zip`） ③ 归类输入点（参数/上传/Cookie/反序列化/路由鉴权） | `ctf-web` |
-| **Crypto（编码/数学）** | 密文、参数（`n,e,c`/曲线/国密/矩阵） | ① 编码/古典先跑 `../ctf-toolkit/codec_hunter.py` ② RSA 直接跑 `../ctf-toolkit/rsa_triage.py`（低指数/Wiener/Fermat/Pollard/共模/`p²+q²`） ③ 国密 SM2/3/4 或格/ECC 查 `ctf-crypto` | `ctf-crypto` |
-| **Reverse（逆向）** | `.elf`/`.exe`/`.dll`/`.pyc`/`.apk`/`.wasm` | ① ELF 先跑 `../ctf-toolkit/binary_triage.py`（架构/保护/符号/全量线索串，**严禁 `head` 截断**），非 ELF 跑 `file_triage.py` ② 优先反编译伪代码（IDA/Ghidra/r2/JADX） ③ `ltrace`/`strace` 或断点 Dump 校验点 | `ctf-reverse` |
+| **Crypto（编码/数学）** | 密文、参数（`n,e,c`/曲线/国密/矩阵） | ① 编码/古典先跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" codec` ② RSA 直接跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" rsa`（低指数/Wiener/Fermat/Pollard/共模/`p²+q²`） ③ 国密 SM2/3/4 或格/ECC 查 `ctf-crypto` | `ctf-crypto` |
+| **Reverse（逆向）** | `.elf`/`.exe`/`.dll`/`.pyc`/`.apk`/`.wasm` | ① ELF 先跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" elf`（架构/保护/符号/全量线索串，**严禁 `head` 截断**），非 ELF 跑 `file_triage.py` ② 优先反编译伪代码（IDA/Ghidra/r2/JADX） ③ `ltrace`/`strace` 或断点 Dump 校验点 | `ctf-reverse` |
 | **Forensics（流量/磁盘/内存/隐写）** | `.pcap`/`.png`/`.jpg`/`.zip`/`.raw`/`.vmdk` | ① 先跑 `file_triage.py`（魔数/熵/尾部切分/ZIP 伪加密），PNG 再跑 `png_doctor.py`（宽高 CRC 爆破/Chunk/位平面） ② USB HID 流量用 `usb_hid_decode.py` ③ PCAP 用 `tshark`（超大文件交 `ctf-anti-ai-trap` 流式降维） | `ctf-forensics` |
 | **Misc（杂项/沙箱/信号）** | PyJail/BashJail/音频/二维码/游戏/混合题 | ① 文件跑 `file_triage.py`，文本跑 `codec_hunter.py` ② 按特征直奔 Jail/音频/DNS/游戏/提权专题 ③ CTFd 平台无浏览器交互用 `ctf-misc/ctfd-navigation.md` | `ctf-misc` |
-| **Pwn（二进制安全）** | ELF + 远程交互 `nc host port` | ① 先跑 `../ctf-toolkit/binary_triage.py` + `seccomp-tools dump` ② 题目带 `libc.so.6` 先用 `patchelf`/`pwninit` 对齐环境 ③ GDB/GEF/pwndbg 实测栈帧/堆布局与保护位 | `ctf-pwn` |
+| **Pwn（二进制安全）** | ELF + 远程交互 `nc host port` | ① 先跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" elf` + `seccomp-tools dump` ② 题目带 `libc.so.6` 先用 `patchelf`/`pwninit` 对齐环境 ③ GDB/GEF/pwndbg 实测栈帧/堆布局与保护位 | `ctf-pwn` |
 | **AI / OSINT / Mobile** | LLM 对话、`.pt`/`.pkl` 模型、地理溯源、APK/Flutter/小程序 | ① 模型先用 `pickletools.dis` 静态检查（不直接 `torch.load`） ② 图片先跑 `file_triage.py` + `exiftool` ③ Flutter/小程序/APK 按载体解包 | `ctf-ai-osint` |
 | **AWD（攻防赛）** | 同源环境、定时刷新 Flag、防守加固 | ① 备份源码与数据库 ② 排查预置风险与改密 ③ 最小 diff 修复并部署监控与测试验证 | `awd-playbook` |
 | **高对抗陷阱** | CVE 魔改打不通、多层反代 400/403、私有 VM、动态 POW、超大 PCAP/日志、卡壳死循环 | 立即切换物理差分审计、逐跳头检测、流式降维或并行 POW 求解 | `ctf-anti-ai-trap`（若已安装） |
@@ -98,10 +101,10 @@ metadata:
 | `uncompyle6` | Python 3.9+ 字节码基本报错 | `pycdc` / Python 标准库 `dis.dis(marshal.loads(...))` |
 | `hashpumpy` | 现代 Python 编译依赖极易失败 | 纯 Python `hlextend` 或手写 Merkle–Damgård 状态延续 |
 | `PadBuster` / `PEDA` / `python2` | 年久失修或已淘汰 | Python 3 自写状态机 / `GEF` 或 `pwndbg` / 全量 Python 3 |
-| `Stegsolve`（GUI） | AI 无法点桌面窗口翻位平面 | `../ctf-toolkit/png_doctor.py --bitplanes` 或 Python `PIL` + `numpy` |
+| `Stegsolve`（GUI） | AI 无法点桌面窗口翻位平面 | `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" png --bitplanes` 或 Python `PIL` + `numpy` |
 | `Audacity` / `qsstv`（GUI） | 音频桌面软件无法无头操作 | `sox audio.wav -n spectrogram`、`sox in.wav out.wav reverse`、`ffmpeg`、`scipy.io.wavfile` |
 | `GIMP` / `010 Editor`（GUI） | 无法靠肉眼拖分辨率/看模板 | Python `PIL.Image.frombytes("RGB", (w, h), raw)` + `struct.unpack` / `xxd` |
-| `Wireshark`（GUI） | 交互式桌面抓包软件 | `tshark -r` / `scapy` / `../ctf-toolkit/usb_hid_decode.py` |
+| `Wireshark`（GUI） | 交互式桌面抓包软件 | `tshark -r` / `scapy` / `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" hid` |
 | `exiftool`（Ubuntu apt 包名） | Ubuntu 源无此包名 | 安装 `libimage-exiftool-perl`（已在 `../docker/Dockerfile` 固化） |
 
 ---

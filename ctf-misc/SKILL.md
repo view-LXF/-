@@ -12,12 +12,12 @@ metadata:
 
 # CTF Misc 路由索引（精简版）
 
-> **使用纪律**：Misc 题跨度极大，切忌把冷门历史题硬往上套。先做文件魔数与编码快检，确认具体子类型后再用 `python ../ctf-toolkit/kb_search.py "<关键词>" --skill ctf-misc` 精准读取对应章节行号。
+> **使用纪律**：Misc 题跨度极大，切忌把冷门历史题硬往上套。先做文件魔数与编码快检，确认具体子类型后再用 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" search "<关键词>" --skill ctf-misc` 精准读取对应章节行号。
 
 ## 1. 首三步快速分诊
 1. **文件或神秘字符串**：
-   - 文件先跑 `../ctf-toolkit/file_triage.py <file>`（识别魔数/熵/尾部附加/伪加密）。
-   - 字符串先跑 `../ctf-toolkit/codec_hunter.py <file>`（递归试 Base 家族/Hex/URL/ROT/凯撒/仿射/单字节 XOR），同时检查零宽字符与 Unicode Variation Selectors（`U+E0100–E01EF`）/ Tags（`U+E0000–E007F`）。
+   - 文件先跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" file <file>`（识别魔数/熵/尾部附加/伪加密）。
+   - 字符串先跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" codec <file>`（递归试 Base 家族/Hex/URL/ROT/凯撒/仿射/单字节 XOR），同时检查零宽字符与 Unicode Variation Selectors（`U+E0100–E01EF`）/ Tags（`U+E0000–E007F`）。
 2. **Jail 沙箱题**：先发最小探针测禁用字表、AST/审计钩子与可用内置变量，不要直接盲喷长 Payload。
 3. **无浏览器对接 CTFd 平台**：直接查阅 [ctfd-navigation.md](ctfd-navigation.md) 用 API 拉题、下载附件与查分。
 

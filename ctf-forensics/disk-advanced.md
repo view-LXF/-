@@ -1,5 +1,7 @@
 # CTF Forensics - Advanced Disk and Memory Techniques
 
+> **[AI 现代工具替代护栏]** 本专题含少量历史老旧工具或桌面 GUI 提及；AI 自动化执行时请直接采用现代 CLI/Python 替代方案：`GIMP` (GUI) → 改用 Python `PIL.Image.frombytes` 脚本批量渲染；`010 Editor` (GUI) → 改用 Python `struct.unpack` + `xxd` / `ctf_cli.py file`；`HFSExplorer` (GUI) → 改用 `sleuthkit` / `7z` / Python 解析。
+
 ## Table of Contents
 - [Deleted Partition Recovery](#deleted-partition-recovery)
 - [ZFS Forensics (Nullcon 2026)](#zfs-forensics-nullcon-2026)

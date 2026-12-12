@@ -18,7 +18,7 @@ metadata:
 > 3. **区分本地附件与远程靶机**：CTF 远程二进制题的 Flag 位于服务端环境，本地仅用于搭建最小调试复现环境。
 
 ## 1. 首三步快速分诊
-1. **静态体检**：Windows/Linux 均可先运行本地工具 `../ctf-toolkit/binary_triage.py ./bin`（零依赖一键看架构、NX/PIE/RELRO/Canary、高危符号与全量线索字符串）；Linux 容器内配合 `file` + `checksec` + `ldd`。
+1. **静态体检**：Windows/Linux 均可先运行本地工具 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" elf ./bin`（零依赖一键看架构、NX/PIE/RELRO/Canary、高危符号与全量线索字符串）；Linux 容器内配合 `file` + `checksec` + `ldd`。
 2. **定位入口与约束**：反编译关键输入与内存操作函数（结合 `ctf-reverse`），并用 `seccomp-tools dump ./bin` 检查是否存在系统调用沙箱限制。
 3. **动态基线复现**：使用 `pwntools`（`gdb.debug`）或 GDB `start` 停在入口，记录栈帧边界、缓冲长度与崩溃寄存器状态。
 
@@ -29,6 +29,7 @@ metadata:
 | **体检、glibc 环境对齐、GDB/pwntools 调试与常见坑排查** | [triage-and-env.md](triage-and-env.md) |
 | **编译保护机制（NX/Canary/PIE/RELRO/Seccomp）、内存布局与 glibc 堆内部结构** | [mitigations-and-internals.md](mitigations-and-internals.md) |
 | **高阶系统结构（SROP、Seccomp 跨架构、glibc `_IO_FILE`/FSOP、Kernel+QEMU、V8/eBPF）** | [advanced-topics.md](advanced-topics.md) |
+| **多架构（ARM64/ARM32/MIPS/RISC-V）规范、QEMU 联合调试与堆诊断对照** | [multiarch-debugging.md](multiarch-debugging.md) |
 
 ## 3. 跨技能切换与反陷阱护栏
 - **反编译与复杂混淆**：需要先看懂复杂算法/结构体/反调试逻辑 → 转 `ctf-reverse`（及 IDA/Ghidra MCP）。

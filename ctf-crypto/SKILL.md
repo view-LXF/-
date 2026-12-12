@@ -14,8 +14,8 @@ metadata:
 > **使用纪律**：先读完整加密脚本与输出参数，用 Python 确认变量位长、模数结构与线性/同态关系；**严禁凭直觉手算模逆或直接猜算法**，先定位结构再按下方专题表精准查阅。
 
 ## 1. 首三步快速分诊
-1. **文本/编码/古典类**：先运行本地工具 `../ctf-toolkit/codec_hunter.py <file>` 批量排查多层 Base/Hex/ROT/凯撒/仿射（自动校验模逆）/单字节 XOR。
-2. **RSA / 公钥参数**：优先直接运行本地零依赖体检器 `../ctf-toolkit/rsa_triage.py --n <N> --e <E> --c <C>`（一键自动测低指数开方/Fermat/Wiener/Pollard p-1/小因子/共模/共因子/`p²+q²`），复杂数学题再用 `../ctf-toolkit/kb_search.py "<关键词>" --skill ctf-crypto` 精准查对应章节行号。
+1. **文本/编码/古典类**：先运行本地工具 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" codec <file>` 批量排查多层 Base/Hex/ROT/凯撒/仿射（自动校验模逆）/单字节 XOR。
+2. **RSA / 公钥参数**：优先直接运行本地零依赖体检器 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" rsa --n <N> --e <E> --c <C>`（一键自动测低指数开方/Fermat/Wiener/Pollard p-1/小因子/共模/共因子/`p²+q²`），复杂数学题再用 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" search "<关键词>" --skill ctf-crypto` 精准查对应章节行号。
 3. **环境栈原则**：优先纯 Python（`pycryptodome` + `sympy` + `z3-solver` + `fpylll` + `gmpy2`）；仅在需要复杂多项式环/椭圆曲线现成库时再切入 Docker 容器内的 SageMath。
 
 ## 2. 专题参考路由表（按需读取）

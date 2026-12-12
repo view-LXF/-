@@ -233,7 +233,7 @@ tshark -r /tmp/awd_cap.pcap -Y http.request -T fields -e ip.src -e http.request.
   - **Go**：核对模板注入（`text/template` 换 `html/template`）、`filepath.Clean` 路径穿越与外部命令参数拼接；关闭 `/debug/pprof` 调试路由。
   - **Node.js**：排查 `eval`/`Function`/`child_process.exec`、深拷贝合并导致的原型污染（过滤 `__proto__`/`constructor`/`prototype`），核对依赖版本。
 - **Linux 二进制（Pwn AWD 防守补丁）**：
-  - 先备份原 ELF 并用 `../ctf-toolkit/binary_triage.py` 检查保护位与危险导入函数。
+  - 先备份原 ELF 并用 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" elf` 检查保护位与危险导入函数。
   - **最小原地修补**：缩小 `read` 长度立即数、将直调 `printf(buf)` 改为安全格式、在 `free(ptr)` 后补清零指针指令（详见 [../ctf-pwn/mitigations-and-internals.md](../ctf-pwn/mitigations-and-internals.md)）。
   - 每次 Patch 后务必在本地完整模拟赛方 Checker 正常交互，确保不改变合法输入输出的回显格式与退出码。
 

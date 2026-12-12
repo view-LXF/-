@@ -14,11 +14,11 @@ metadata:
 > **使用纪律**：严禁盲目按文件扩展名猜测，先查魔数、熵值、零字节率与尾部附加数据；**严禁把几十/几百 MB 原始流量或日志直接喂入模型上下文**，必须用脚本流式降维。
 
 ## 1. 首三步快速分诊
-1. **文件真身鉴定**：先运行本地工具 `../ctf-toolkit/file_triage.py <file>`（一次拿全：真实魔数 vs 扩展名、熵值、零字节率、内嵌签名、PNG 尾部 ZIP 切分与 ZIP 伪加密诊断/修复）。
+1. **文件真身鉴定**：先运行本地工具 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" file <file>`（一次拿全：真实魔数 vs 扩展名、熵值、零字节率、内嵌签名、PNG 尾部 ZIP 切分与 ZIP 伪加密诊断/修复）。
 2. **按载体走最短路径**：
-   - **PNG/JPG**：PNG 直接跑 `../ctf-toolkit/png_doctor.py <file> --fix-out ./work/fixed.png --bitplanes`（自动查全部 Chunk/文本块、IHDR 宽高 CRC 爆破修复、RGB 位平面扫描，彻底替代人工点 Stegsolve）；JPG 看 `exiftool` + `binwalk`。
+   - **PNG/JPG**：PNG 直接跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" png <file> --fix-out ./work/fixed.png --bitplanes`（自动查全部 Chunk/文本块、IHDR 宽高 CRC 爆破修复、RGB 位平面扫描，彻底替代人工点 Stegsolve）；JPG 看 `exiftool` + `binwalk`。
    - **压缩包**：先判**伪加密**（`file_triage.py --fix-zip`）、注释、ZipCrypto 明文攻击（`bkcrack`，见 [domestic-forensics.md](domestic-forensics.md)）。
-   - **PCAP**：`tshark -r x.pcap -q -z io,phs` 看协议占比 → `--export-objects http,./work/out`；USB HID 键鼠流量导出 hex 后直接跑 `../ctf-toolkit/usb_hid_decode.py`；需要精确查专题先用 `../ctf-toolkit/kb_search.py "<关键词>" --skill ctf-forensics`。
+   - **PCAP**：`tshark -r x.pcap -q -z io,phs` 看协议占比 → `--export-objects http,./work/out`；USB HID 键鼠流量导出 hex 后直接跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" hid`；需要精确查专题先用 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" search "<关键词>" --skill ctf-forensics`。
    - **磁盘/内存**：先 `fls -r` / `strings` 定位线索，再挂镜像或跑 Volatility 3。
 
 ## 2. 专题参考路由表（按需读取）

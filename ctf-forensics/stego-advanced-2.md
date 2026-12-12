@@ -1,5 +1,7 @@
 # CTF Forensics - Advanced Steganography (Part 2)
 
+> **[AI 现代工具替代护栏]** 本专题含少量历史老旧工具或桌面 GUI 提及；AI 自动化执行时请直接采用现代 CLI/Python 替代方案：`Stegsolve` (GUI) → 改用 `ctf_cli.py png --bitplanes` 或 Python `PIL` + `numpy`；`Audacity` (GUI) → 改用 `sox` / `ffmpeg` / Python `scipy.io.wavfile`；`GIMP` (GUI) → 改用 Python `PIL.Image.frombytes` 脚本批量渲染；`qsstv` (GUI) → 改用无头 CLI 工具 `sstv` 或 Python FM 解调脚本。
+
 See also: [stego-advanced.md](stego-advanced.md) for audio steganography (FFT frequency domain, DTMF, SSTV, LSB audio, musical notes, metadata encoding, waveform binary, spectrogram QR) and whitespace/archive encoding.
 
 ## Table of Contents

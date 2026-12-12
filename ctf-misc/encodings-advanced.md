@@ -1,5 +1,7 @@
 # CTF Misc - Advanced Encodings & Specialized Formats
 
+> **[AI 现代工具替代护栏]** 本专题含少量历史老旧工具或桌面 GUI 提及；AI 自动化执行时请直接采用现代 CLI/Python 替代方案：`Audacity` (GUI) → 改用 `sox` / `ffmpeg` / Python `scipy.io.wavfile`。
+
 ## Table of Contents
 - [Verilog/HDL](#veriloghdl)
 - [Gray Code Cyclic Encoding (EHAX 2026)](#gray-code-cyclic-encoding-ehax-2026)

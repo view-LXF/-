@@ -151,7 +151,7 @@ def case_6_kb_cross_domain_retrieval(work: Path) -> Tuple[bool, str]:
         ("bkcrack ZipCrypto", "ctf-forensics", "domestic-forensics.md"),
         ("_IO_FILE vtable", "ctf-pwn", "advanced-topics.md"),
         ("Webman PHP 原生类", "ctf-web", "domestic-frameworks.md"),
-        ("pickletools safetensors", "ctf-ai-osint", "SKILL.md"),
+        ("pickletools safetensors", "ctf-ai-osint", "ai-ml-ctf.md"),
     ]
     passed = 0
     details = []
@@ -164,6 +164,39 @@ def case_6_kb_cross_domain_retrieval(work: Path) -> Tuple[bool, str]:
     return passed == len(checks), f"{passed}/{len(checks)} ({', '.join(details)})"
 
 
+def case_7_bilingual_cn_to_en_retrieval(work: Path) -> Tuple[bool, str]:
+    """考题 7（中英双语检索）：用纯中文安全术语检索 2.1MB 英文核心弹药库，验证 100% 召回。"""
+    checks = [
+        ("原型链污染", "node-and-prototype.md"),
+        ("位平面隐写", "stego"),
+        ("盲注", "sql-injection.md"),
+        ("格密码", "lattice-and-lwe.md"),
+        ("反序列化", "deser"),
+    ]
+    passed = 0
+    details = []
+    for cn_query, expect_substr in checks:
+        hits = kb_search.search_kb(cn_query, root=REPO_ROOT, top_k=6)
+        matched = any(expect_substr in h["file"] for h in hits)
+        if matched:
+            passed += 1
+        details.append(f"{cn_query}:{'OK' if matched else 'MISS'}")
+    return passed == len(checks), f"{passed}/{len(checks)} ({', '.join(details)})"
+
+
+def case_8_cwd_independent_cli(work: Path) -> Tuple[bool, str]:
+    """考题 8（跨工作目录 CLI 实跑）：在完全无关目录调用 ctf_cli.py 子进程，验证零 CWD 依赖。"""
+    import subprocess
+    cli = REPO_ROOT / "ctf-toolkit" / "ctf_cli.py"
+    p1 = subprocess.run([sys.executable, str(cli), "search", "原型链污染", "--top", "2"], cwd=str(work), capture_output=True, text=True, encoding="utf-8")
+    p2 = subprocess.run([sys.executable, str(cli), "codec", "--text", "ZmxhZ3tjbGlfb2t9"], cwd=str(work), capture_output=True, text=True, encoding="utf-8")
+    ok = (
+        p1.returncode == 0 and "node-and-prototype.md" in p1.stdout
+        and p2.returncode == 0 and "flag{cli_ok}" in p2.stdout
+    )
+    return ok, f"search_rc={p1.returncode}, codec_rc={p2.returncode}"
+
+
 def main() -> int:
     cases: List[Tuple[str, Callable[[Path], Tuple[bool, str]]]] = [
         ("C1 Forensics (PNG CRC + Tail Pseudo-ZIP)", case_1_forensics_png_and_pseudo_zip),
@@ -172,6 +205,8 @@ def main() -> int:
         ("C4 Forensics (USB HID Shift+Backspace)", case_4_forensics_usb_hid),
         ("C5 Reverse   (Offline ELF64 Triage)", case_5_pwn_reverse_elf_triage),
         ("C6 Knowledge (Cross-Domain KB Slicing)", case_6_kb_cross_domain_retrieval),
+        ("C7 Bilingual (Chinese -> English KB)", case_7_bilingual_cn_to_en_retrieval),
+        ("C8 CLI-CWD   (Unrelated CWD Subprocess)", case_8_cwd_independent_cli),
     ]
     t0 = time.perf_counter()
     passed = 0

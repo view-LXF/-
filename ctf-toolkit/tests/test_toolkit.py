@@ -201,11 +201,17 @@ class TestCTFToolkit(unittest.TestCase):
         res = usb_hid_decode.decode_keyboard(packets)
         self.assertEqual(res["final_text"], "flag{Hi!}")
 
-    def test_7_kb_search_precision(self) -> None:
+    def test_7_kb_search_precision_and_bilingual(self) -> None:
         hits = kb_search.search_kb("WeasyPrint SSRF", skill="ctf-web", top_k=5)
         self.assertGreater(len(hits), 0)
         self.assertTrue(any("server-side-advanced-4.md" in h["file"] for h in hits))
         self.assertLess(hits[0]["end_line"] - hits[0]["start_line"], 120)
+
+        # 验证中文安全术语可自动展开并命中英文核心弹药库
+        cn_hits = kb_search.search_kb("原型链污染", top_k=3)
+        self.assertTrue(any("node-and-prototype.md" in h["file"] for h in cn_hits))
+        cn_hits2 = kb_search.search_kb("格密码", top_k=3)
+        self.assertTrue(any("lattice-and-lwe.md" in h["file"] for h in cn_hits2))
 
 
 if __name__ == "__main__":

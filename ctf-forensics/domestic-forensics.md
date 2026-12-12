@@ -57,7 +57,7 @@ bkcrack -C challenge.zip -k <k0> <k1> <k2> -U ./work/unlocked.zip newpass
 | `富强民主文明和谐自由平等...` | 核心价值观编码 | 12 组价值观词对应十六进制/Base 映射表解码 |
 | `佛曰：...` / `如是我闻：...` / `新佛曰：...` | 与佛论禅（AES/RC4 固定密钥 + 汉字表） | 按固定字表转回密文后按对应固定密钥解密 |
 | `嗷呜啊~` 四字组合 | 兽音译者 | 4 字符四进制映射还原 UTF-8 |
-| 正常文本字节数远超可见字符数 | 零宽字符隐写（`U+200B/200C/200D/FEFF`）或 Unicode Tags/VS | 先跑 `../ctf-toolkit/codec_hunter.py`，再用 Python 打印 `[hex(ord(c)) for c in text]` 检查不可见码位 |
+| 正常文本字节数远超可见字符数 | 零宽字符隐写（`U+200B/200C/200D/FEFF`）或 Unicode Tags/VS | 先跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" codec`，再用 Python 打印 `[hex(ord(c)) for c in text]` 检查不可见码位 |
 | 文本末尾存在大量不可见空格/Tab | Snow / 空白字符隐写 | 读行尾 ` ` / `\t` 转二进制，或检查 `stegsnow` |
-| PNG 图片显示不全 / 报错 CRC | IHDR 高度被改小 | 直接跑 `../ctf-toolkit/png_doctor.py x.png --fix-out ./work/fixed.png` |
-| USB 键盘流量 `usb.capdata` / `usbhid.data` | HID 键码击键记录 | `tshark` 导出 hex 后直接跑 `../ctf-toolkit/usb_hid_decode.py` |
+| PNG 图片显示不全 / 报错 CRC | IHDR 高度被改小 | 直接跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" png x.png --fix-out ./work/fixed.png` |
+| USB 键盘流量 `usb.capdata` / `usbhid.data` | HID 键码击键记录 | `tshark` 导出 hex 后直接跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" hid` |

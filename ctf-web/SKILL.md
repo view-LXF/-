@@ -11,13 +11,13 @@ metadata:
 
 # CTF Web 路由索引（精简版）
 
-> **使用纪律**：先抓一次正常请求/响应、读源码或 JS 确认信任边界，再用 `python ../ctf-toolkit/kb_search.py "<关键词>" --skill ctf-web` 定位精确章节行号按需阅读；**禁止通读上千行大文件或硬套冷门孤例**。
+> **使用纪律**：先抓一次正常请求/响应、读源码或 JS 确认信任边界，再用 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" search "<关键词>" --skill ctf-web` 定位精确章节行号按需阅读；**禁止通读上千行大文件或硬套冷门孤例**。
 
 ## 1. 首三步侦察（先证实再展开）
 1. **映射边界**：`curl -sI <URL>` 看响应头/指纹，读前端 HTML/JS 路由、`robots.txt`、备份文件（`.git`/`.env`/`.bak`），有源码直接 `grep` 路由与危险 Sink。
 2. **抓取基线**：捕获一次合法请求与一次错误请求的差异（状态码、长度、字段、Cookie/CSRF）。
 3. **工具协同**：
-   - 遇到响应中的多层编码/JWT/异常附件，先用本地工具 `../ctf-toolkit/codec_hunter.py` 与 `../ctf-toolkit/file_triage.py` 快速解析。
+   - 遇到响应中的多层编码/JWT/异常附件，先用本地工具 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" codec` 与 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" file` 快速解析。
    - 常规多步交互/会话维护使用 `curl -b/-c` 或 Python `requests.Session`（模板见 [python-requests.md](python-requests.md)），浏览器 DOM/SPA 题使用 Playwright MCP 或内置浏览器。
    - 遇到盲通道验证场景务必先做极短基线探针自检与稳定阈值校验，绝不手写无校验裸循环。
    - 登录认证先查源码/逻辑/注入/Pass-the-Hash，确认需口令测试时再依据证据定用户名与限额小字典。

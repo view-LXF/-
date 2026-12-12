@@ -15,10 +15,10 @@ metadata:
 > 1. **严禁截断侦察输出**：永远不要对 `strings`、`objdump`、`nm` 的输出使用 `| head` 截断并据此下“无 Flag/无特征”结论，必须用 `grep -inE` 过滤或显式分页。
 > 2. **伪代码优先于汇编**：有 IDA/Ghidra/r2ghidra/JADX 反编译器时先看伪 C/Java，仅在强混淆、手写汇编、反编译失真或微指令级细节时下钻汇编。
 > 3. **先定比较方向**：先分清 `transform(input) == target`（逆变换/Z3）还是 `transform(target) == flag`（直接运行或内存 Dump）。
-> 4. **精准切片查阅**：查专题手法优先跑 `python ../ctf-toolkit/kb_search.py "<关键词>" --skill ctf-reverse` 拿精确行号再读，不整篇通读 1300 行文档。
+> 4. **精准切片查阅**：查专题手法优先跑 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" search "<关键词>" --skill ctf-reverse` 拿精确行号再读，不整篇通读 1300 行文档。
 
 ## 1. 首三步快速分诊
-1. **文件与壳判定**：先运行本地工具 `../ctf-toolkit/binary_triage.py <bin>`（ELF 一键看架构/保护/高危符号/全量线索串，绝不 `head` 截断）或 `../ctf-toolkit/file_triage.py <bin>`（非 ELF 查魔数/熵/内嵌签名），识别架构（x86/ARM/MIPS/RISC-V）、加壳（UPX/PyInstaller）与语言栈（C/C++/Go/Rust/Python/.NET/APK/WASM）。
+1. **文件与壳判定**：先运行本地工具 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" elf <bin>`（ELF 一键看架构/保护/高危符号/全量线索串，绝不 `head` 截断）或 `python "$HOME/.gemini/config/skills/ctf-toolkit/ctf_cli.py" file <bin>`（非 ELF 查魔数/熵/内嵌签名），识别架构（x86/ARM/MIPS/RISC-V）、加壳（UPX/PyInstaller）与语言栈（C/C++/Go/Rust/Python/.NET/APK/WASM）。
 2. **最便宜验证**：能直接跑的先试 `ltrace` / `strace` 或在最终 `strcmp`/`memcmp` 处下断点 Dump 内存计算结果（注意排查前端诱饵 Decoy 校验）。
 3. **选工具链**：简单校验 → 反编译 + Python 逆算/Z3；反调试重/跨架构/无 OS 壳 → Unicorn 仿真；多分支约束 → angr / Z3。
 

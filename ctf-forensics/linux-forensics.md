@@ -1,5 +1,7 @@
 # CTF Forensics - Linux and Application Forensics
 
+> **[AI 现代工具替代护栏]** 本专题含少量历史老旧工具或桌面 GUI 提及；AI 自动化执行时请直接采用现代 CLI/Python 替代方案：`uncompyle6` → Python 3.9+ 改用 `pycdc` 或标准库 `dis.dis(marshal.loads(...))`；`pyrasite` → 改用 GDB 附加或检查 `/proc/<pid>/mem`；`Audacity` (GUI) → 改用 `sox` / `ffmpeg` / Python `scipy.io.wavfile`。
+
 ## Table of Contents
 - [Log Analysis](#log-analysis)
 - [Linux Attack Chain Forensics](#linux-attack-chain-forensics)
