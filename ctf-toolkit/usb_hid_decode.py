@@ -3,7 +3,6 @@
 - F01: --csv-out 接入路径冲突检查与原子写入，保护输入原件；
 - B04: 严格校验行格式与报告字节宽度，明确区分原始行、空行、有效帧与跳过帧（附行号与原因），绝不把短帧或列名混入有效帧。
 """
-import argparse
 import json
 import re
 import sys
@@ -18,6 +17,7 @@ from _common import (  # noqa: E402
     EXIT_OK,
     EXIT_USAGE_ERROR,
     ToolkitError,
+    ToolkitParser,
     atomic_write_text,
     emit_error,
     validate_output_path,
@@ -215,7 +215,7 @@ def decode_mouse_text(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CTF USB HID 键盘/鼠标流量还原工具（严格帧宽校验 + 安全导出）")
+    parser = ToolkitParser(description="CTF USB HID 键盘/鼠标流量还原工具（严格帧宽校验 + 安全导出）")
     parser.add_argument("input", type=Path, help="由 tshark 导出的十六进制 HID 数据文本文件")
     parser.add_argument("--mode", choices=["keyboard", "mouse"], default="keyboard", help="解析模式（默认 keyboard）")
     parser.add_argument("--column", type=int, default=None, help="当输入为多列制表符/逗号表格时显式指定 0 起始的数据列索引")
@@ -226,6 +226,8 @@ def main() -> int:
     parser.add_argument("--debug", action="store_true", help="出错时输出堆栈信息")
     args = parser.parse_args()
 
+    if args.csv_out is not None and args.mode != "mouse":
+        parser.error("--csv-out 仅支持 --mode mouse")
     if not args.input.exists():
         return emit_error(ToolkitError(f"输入文件不存在: {args.input}", "file_not_found", EXIT_USAGE_ERROR), debug=args.debug)
     if args.input.is_dir():

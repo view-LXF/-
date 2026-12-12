@@ -1,12 +1,12 @@
 ﻿<#
 .SYNOPSIS
-    安全、原子化、可回滚的 CTF-Agent-skills 安装与升级脚本（Windows PowerShell，v5.0）。
+    分目录切换、带备份的 CTF-Agent-skills 安装与升级脚本（Windows PowerShell，v5.0）。
 .DESCRIPTION
     解决 I01/I02/I03/I04：
     1. 将目标转为规范绝对路径，严格拒绝源目录与目标目录重合、互为父子或链接越界；
     2. 先复制到同级暂存目录并完成 9 入口清单 + 跨目录无副作用 CLI 预检；
     3. 切换前将已有同名目录完整备份到带时间戳的备份目录，绝不无备份删除本地改动；
-    4. 任意环节失败自动回滚已切换目录与原用户级环境变量，并恢复当前会话的 Python 环境变量。
+    4. 捕获错误后尝试回滚已切换目录与原用户级环境变量，并恢复当前会话的 Python 环境变量。
 #>
 param(
     [string]$TargetDir = (Join-Path $env:USERPROFILE ".gemini\config\skills"),
@@ -64,7 +64,7 @@ $OrigPyNoBytecode = $env:PYTHONDONTWRITEBYTECODE
 $OrigSessionToolkit = $env:CTF_TOOLKIT
 $OrigUserEnvToolkit = if (-not $NoUserEnv) { [Environment]::GetEnvironmentVariable("CTF_TOOLKIT", "User") } else { $null }
 
-$Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
+$RunId = (Get-Date -Format "yyyyMMdd_HHmmss") + "_" + [Guid]::NewGuid().ToString("N").Substring(0, 12)
 $StageDir = $null
 $BackupDir = $null
 $Swapped = New-Object System.Collections.Generic.List[string]
@@ -110,9 +110,9 @@ try {
     }
 
     # 3. 准备暂存目录并完整复制新版本（I02）
-    $StageDir = Join-Path $ResolvedTarget ".ctf_skills_stage_$Timestamp"
-    $BackupDir = Join-Path $ResolvedTarget ".ctf_skills_backup_$Timestamp"
-    New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
+    # 仅在新建成功后记录清理路径，避免接管或删除其他安装留下的目录。
+    $stagePath = Join-Path $ResolvedTarget ".ctf_skills_stage_$RunId"
+    $StageDir = (New-Item -ItemType Directory -Path $stagePath -ErrorAction Stop).FullName
 
     Write-Host "Staging 9 CTF skills + ctf-toolkit into temporary directory..."
     foreach ($name in $ManagedItems) {
@@ -156,8 +156,9 @@ try {
     }
     Write-Host "  [OK] Staging validation passed (9 skills + 7 subcommands)."
 
-    # 5. 先完整备份已有受管目录，再依次切换新版本（零直接删除，失败全回滚，I01 / I02）
-    New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
+    # 5. 依次备份和切换各受管目录（I01 / I02）
+    $backupPath = Join-Path $ResolvedTarget ".ctf_skills_backup_$RunId"
+    $BackupDir = (New-Item -ItemType Directory -Path $backupPath -ErrorAction Stop).FullName
     foreach ($name in $ManagedItems) {
         if ($SimulateFailAt -and $SimulateFailAt -eq "swap:$name") {
             throw "Simulated failure during swap of $name"
@@ -200,7 +201,7 @@ try {
     # 清理空暂存目录；若未产生任何旧版本备份则清理空备份目录，否则保留备份并告知路径
     if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
     if ($BackedUp.Count -eq 0) {
-        if (Test-Path -LiteralPath $BackupDir) { Remove-Item -LiteralPath $BackupDir -Recurse -Force }
+        if (Test-Path -LiteralPath $BackupDir) { [System.IO.Directory]::Delete($BackupDir, $false) }
         Write-Host "`n[PASS] Fresh installation completed and verified into: $ResolvedTarget"
     } else {
         Write-Host "`n[PASS] Upgrade completed and verified into: $ResolvedTarget"
@@ -231,18 +232,25 @@ catch {
         $bp = Join-Path $BackupDir $n
         $lp = Join-Path $ResolvedTarget $n
         if (Test-Path -LiteralPath $bp) {
-            Move-Item -LiteralPath $bp -Destination $lp -Force -ErrorAction SilentlyContinue
-            Write-Host "  [ROLLBACK] Restored: $n"
+            try {
+                if (Test-Path -LiteralPath $lp) {
+                    throw "目标目录仍存在，未覆盖: $lp"
+                }
+                Move-Item -LiteralPath $bp -Destination $lp -ErrorAction Stop
+                Write-Host "  [ROLLBACK] Restored: $n"
+            } catch {
+                Write-Warning "还原 $n 失败，请检查备份 $bp。$($_.Exception.Message)"
+            }
         }
     }
     if ($StageDir -and (Test-Path -LiteralPath $StageDir)) {
         Remove-Item -LiteralPath $StageDir -Recurse -Force -ErrorAction SilentlyContinue
     }
     if ($BackupDir -and (Test-Path -LiteralPath $BackupDir)) {
-        $remaining = Get-ChildItem -LiteralPath $BackupDir -Force -ErrorAction SilentlyContinue
-        if (-not $remaining) {
-            Remove-Item -LiteralPath $BackupDir -Recurse -Force -ErrorAction SilentlyContinue
-        } else {
+        try {
+            # 只允许删除空目录。枚举失败或残留备份时不得递归清理。
+            [System.IO.Directory]::Delete($BackupDir, $false)
+        } catch {
             Write-Host "  [INFO] Residual backup preserved at: $BackupDir"
         }
     }

@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -31,7 +32,7 @@ import kb_search  # noqa: E402
 import png_doctor  # noqa: E402
 import rsa_triage  # noqa: E402
 import usb_hid_decode  # noqa: E402
-from _common import EXIT_PATH_CONFLICT, ToolkitError  # noqa: E402
+from _common import EXIT_PATH_CONFLICT, ToolkitError, atomic_write_bytes  # noqa: E402
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -109,6 +110,197 @@ def build_minimal_elf32() -> bytes:
 
 class TestCTFToolkitHardened(unittest.TestCase):
     """全面回归验证全部关键修复项与实测反例。"""
+
+    def run_cli(self, *args, expected=0):
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(TOOLKIT_DIR / "ctf_cli.py"), *args],
+            capture_output=True, encoding="utf-8", timeout=20,
+        )
+        self.assertEqual(proc.returncode, expected, proc.stderr)
+        payload = json.loads(proc.stderr if expected else proc.stdout)
+        self.assertIs(payload["ok"], expected == 0)
+        if expected:
+            self.assertEqual(proc.stdout, "")
+            self.assertEqual(payload["error"]["exit_code"], expected)
+        return payload
+
+    def test_cli_error_contract(self):
+        for cmd in ("file", "png", "search", "codec", "rsa", "elf", "hid"):
+            with self.subTest(cmd=cmd):
+                result = self.run_cli(cmd, "--no-such-option", expected=2)
+                self.assertEqual(result["error"]["type"], "usage_error")
+        for top in ("abc", "-1"):
+            with self.subTest(top=top):
+                result = self.run_cli("search", "test", "--top", top, expected=2)
+                self.assertEqual(result["error"]["type"], "usage_error")
+
+    def test_readme_numeric_example(self):
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        examples = re.findall(r'^python3? "\$CLI" (rsa .+)$', readme, re.M)
+        self.assertEqual(len(examples), 2)
+        for example in examples:
+            result = self.run_cli(*shlex.split(example))
+            self.assertTrue(result["solved"])
+            self.assertEqual(result["plaintext_int"], "42")
+
+    def test_requested_export_requires_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp) / "test.png", Path(tmp) / "tail.bin"
+            raw = build_real_rgb_png(8, 2)
+            src.write_bytes(raw)
+            args = ("file", str(src), "--extract-tail", str(dst))
+            self.assertEqual(self.run_cli("file", str(src))["png_info"]["tail_bytes"], 0)
+            self.assertEqual(self.run_cli(*args, expected=3)["error"]["type"], "no_tail_data")
+            self.assertFalse(dst.exists())
+            src.write_bytes(raw + b"extra")
+            self.assertEqual(self.run_cli(*args)["png_info"]["extracted_tail_path"], str(dst))
+            self.assertEqual(dst.read_bytes(), b"extra")
+
+    def test_png_conflicting_outputs_never_replace_each_other(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "sample.png"
+            raw = build_real_rgb_png(fake_height=1, extra_chunks=[
+                make_chunk(b"tEXt", b"Title\x00first"), make_chunk(b"tEXt", b"Note\x00second"),
+            ])
+            src.write_bytes(raw)
+            shared = root / "01_tEXt_Note.txt"
+            first = root / "00_tEXt_Title.txt"
+            for overwrite in (False, True):
+                with self.subTest(overwrite=overwrite):
+                    args = ["png", str(src), "--fix-out", str(shared), "--dump-texts-dir", str(root)]
+                    if overwrite:
+                        args.append("--overwrite")
+                    result = self.run_cli(*args, expected=4)
+                    self.assertEqual(result["error"]["type"], "path_conflict")
+                    self.assertFalse(shared.exists())
+                    self.assertFalse(first.exists())
+                    self.assertEqual(src.read_bytes(), raw)
+
+            # Do not create a file at a path also needed as an output directory.
+            result = self.run_cli("png", str(src), "--fix-out", str(shared),
+                                  "--dump-texts-dir", str(shared), expected=4)
+            self.assertEqual(result["error"]["type"], "path_conflict")
+            self.assertFalse(shared.exists())
+
+            # A pre-existing later text file must also prevent earlier outputs.
+            shared.write_bytes(b"keep")
+            fixed = root / "fixed.png"
+            args = ["png", str(src), "--fix-out", str(fixed), "--dump-texts-dir", str(root)]
+            self.run_cli(*args, expected=4)
+            self.assertFalse(fixed.exists())
+            self.assertFalse(first.exists())
+            self.assertEqual(shared.read_bytes(), b"keep")
+            self.run_cli(*args, "--overwrite")
+            self.assertTrue(png_doctor.parse_png_structure(fixed.read_bytes())["image_complete"])
+            self.assertEqual(first.read_bytes(), b"first")
+            self.assertEqual(shared.read_bytes(), b"second")
+
+    def test_png_invalid_data_crc_is_not_complete(self):
+        damaged = bytearray(build_real_rgb_png())
+        damaged[-13] ^= 1  # last IDAT CRC byte, immediately before IEND
+        info = png_doctor.parse_png_structure(damaged)
+        self.assertTrue(info["iend_valid"])
+        self.assertFalse(info["all_chunk_crc_valid"])
+        self.assertFalse(info["image_complete"])
+
+    def test_png_incomplete_compressed_text_is_not_exported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "text.png"
+            stream = zlib.compress(b"hello")
+            src.write_bytes(build_real_rgb_png(extra_chunks=[
+                make_chunk(b"zTXt", b"Note\x00\x00" + stream[:-2]),
+                make_chunk(b"iTXt", b"Note\x00\x01\x00\x00\x00" + stream[:-2]),
+                make_chunk(b"zTXt", b"Full\x00\x00" + stream),
+            ]))
+            report = png_doctor.diagnose_png(src, dump_texts_dir=root)
+            for item in report["text_chunks"][:2]:
+                self.assertTrue(item["error"])
+                self.assertNotIn("dumped_path", item)
+            self.assertEqual(len(report["dumped_text_files"]), 1)
+            self.assertEqual(Path(report["dumped_text_files"][0]).read_bytes(), b"hello")
+
+    def test_csv_output_requires_mouse_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, out = root / "data.txt", root / "out.csv"
+            src.write_text("00:00:00:00\n", encoding="utf-8")
+            args = ("hid", str(src), "--csv-out", str(out))
+            result = self.run_cli(*args, expected=2)
+            self.assertEqual(result["error"]["type"], "usage_error")
+            self.assertFalse(out.exists())
+            self.run_cli(*args, "--mode", "mouse")
+            self.assertTrue(out.is_file())
+
+    def test_late_output_conflict_preserves_first_writer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "report.bin"
+
+            def publish_other_result(staged):
+                self.assertEqual(staged.read_bytes(), b"second")
+                out.write_bytes(b"first")
+
+            with self.assertRaises(ToolkitError) as conflict:
+                atomic_write_bytes(out, b"second", validator=publish_other_result)
+            self.assertEqual(conflict.exception.exit_code, EXIT_PATH_CONFLICT)
+            self.assertEqual(conflict.exception.error_type, "output_exists")
+            self.assertEqual(out.read_bytes(), b"first")
+            self.assertEqual(list(out.parent.iterdir()), [out])
+            atomic_write_bytes(out, b"replacement", overwrite=True)
+            self.assertEqual(out.read_bytes(), b"replacement")
+
+    def test_file_and_png_agree_on_incomplete_images(self):
+        png = build_real_rgb_png()
+        bad_crc = bytearray(png)
+        bad_crc[-13] ^= 1
+        for sample, expected in [(png, True), (png[:33] + png[-12:], False), (bytes(bad_crc), False)]:
+            with self.subTest(length=len(sample), expected=expected):
+                info = file_triage.inspect_png_strict(sample)
+                self.assertEqual(info["valid_structure"], expected)
+                self.assertEqual(info["valid_structure"], png_doctor.parse_png_structure(sample)["image_complete"])
+                self.assertTrue(info["iend_trusted"])  # boundary and image integrity are separate
+
+    def test_zip_names_use_per_entry_encoding(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            archive.writestr("cafe.txt", b"notes")
+            archive.writestr("目录/说明.txt", b"info")
+        raw = buf.getvalue().replace(b"cafe.txt", b"caf\x82.txt")
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            expected = archive.namelist()
+        self.assertEqual(expected, ["café.txt", "目录/说明.txt"])
+        info = file_triage.inspect_zip_strict(raw)
+        self.assertEqual([entry["name"] for entry in info["entries"]], expected)
+
+    def test_markdown_preserves_physical_lines_and_attached_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            md = Path(tmp) / "doc.md"
+            md.write_bytes("\ufeff# Intro\r\nA\u2028B\r\n## C#\r\nBody\r\n### More ###\r\n".encode("utf-8"))
+            sections, _ = kb_search.split_markdown_sections(md)
+            self.assertEqual([(s["title"], s["start_line"], s["end_line"]) for s in sections],
+                             [("Intro", 1, 2), ("C#", 3, 4), ("More", 5, 5)])
+            self.assertEqual(sections[1]["parent_title"], "Intro")
+
+    def test_markdown_dividers_and_frontmatter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            md = Path(tmp) / "doc.md"
+            for prefix, title in [("# Intro\nText", "Intro"), ("name: demo\ndescription: sample", None)]:
+                with self.subTest(prefix=prefix):
+                    md.write_text(f"---\n{prefix}\n---\n## End\n", encoding="utf-8")
+                    sections, _ = kb_search.split_markdown_sections(md)
+                    headings = [s["title"] for s in sections if s["heading_level"]]
+                    self.assertEqual(headings, [title, "End"] if title else ["End"])
+                    self.assertEqual(sections[-1]["start_line"], 5)
+
+    def test_search_ignores_directories_with_markdown_suffix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "ctf-example" / "group.md"
+            folder.mkdir(parents=True)
+            (folder / "doc.md").write_text("# Needle\n", encoding="utf-8")
+            hits = kb_search.search_kb("Needle", root=root)
+            self.assertEqual([hit["file"] for hit in hits], ["ctf-example/group.md/doc.md"])
 
     def test_F01_path_conflict_and_existing_output_protection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -342,7 +534,15 @@ class TestCTFToolkitHardened(unittest.TestCase):
         self.assertEqual(kb_m[0]["file"], "ctf-forensics/peripheral-capture.md")
         self.assertEqual(kb_m[0]["start_line"], 15)
         self.assertEqual(kb_morse[0]["file"], "ctf-misc/audio.md")
-        self.assertEqual(kb_morse[0]["start_line"], 70)
+        hit = kb_morse[0]
+        self.assertEqual(hit["start_line"], 70)
+        lines = (REPO_ROOT / hit["file"]).read_text(encoding="utf-8").splitlines()
+        section = lines[hit["start_line"] - 1:hit["end_line"]]
+        self.assertIn(hit["title"], section[0])
+        self.assertTrue(0 < len(hit["preview"]) <= 2)
+        for snippet in hit["preview"]:
+            self.assertLessEqual(len(snippet), 140)
+            self.assertIn(snippet, "\n".join(section))
         self.assertEqual(kb_search.search_kb("totally_unrelated_xyz_987654", root=REPO_ROOT), [])
 
         # K04: 越界目录、不存在技能、负数 top 必须抛出 ToolkitError
@@ -394,9 +594,8 @@ class TestCTFToolkitHardened(unittest.TestCase):
             q_files = list((state / "quarantine").glob("*"))
             self.assertEqual(len(q_files), 2)
 
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell 安装测试")
     def test_I01_I02_I03_installer_conflict_and_rollback_sandbox(self) -> None:
-        if os.name != "nt":
-            return
         installer = REPO_ROOT / "install.ps1"
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)

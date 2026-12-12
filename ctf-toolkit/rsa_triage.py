@@ -3,7 +3,6 @@
 - R01: 严格分离候选生成与独立验算，返回 solved=True 前逐组代回原始全部数学约束校验，杜绝假阳性；
 - R02: 严格校验数值范围、成对参数、模逆前提，将无效输入/不适用/候选被拒/预算耗尽/已验算完全区分。
 """
-import argparse
 import json
 import math
 import sys
@@ -14,7 +13,7 @@ TOOLKIT_DIR = Path(__file__).resolve().parent
 if str(TOOLKIT_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLKIT_DIR))
 
-from _common import EXIT_OK, EXIT_USAGE_ERROR, ToolkitError, emit_error  # noqa: E402
+from _common import EXIT_OK, EXIT_USAGE_ERROR, ToolkitError, ToolkitParser, emit_error  # noqa: E402
 
 
 def int_to_bytes_safe(m: int) -> Tuple[str, str]:
@@ -420,7 +419,7 @@ def parse_int(val: str, name: str) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CTF RSA 常规一键体检求解器（独立约束验算，杜绝假阳性）")
+    parser = ToolkitParser(description="CTF RSA 常规一键体检求解器（独立约束验算，杜绝假阳性）")
     parser.add_argument("--n", required=True, help="模数 n（十进制或 0x 十六进制）")
     parser.add_argument("--e", required=True, help="公钥指数 e")
     parser.add_argument("--c", required=True, help="密文 c")

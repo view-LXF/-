@@ -6,7 +6,6 @@
 - K04: 严格校验 --root / --skill 边界（防越界、防不存在目录静默返回0）与 --top > 0；
 - D03: 切片自动附带文档顶部的 AI 现代工具替代护栏与父章节标题，防止切片丢失前提。
 """
-import argparse
 import json
 import os
 import re
@@ -18,7 +17,7 @@ TOOLKIT_DIR = Path(__file__).resolve().parent
 if str(TOOLKIT_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLKIT_DIR))
 
-from _common import EXIT_OK, EXIT_USAGE_ERROR, ToolkitError, emit_error  # noqa: E402
+from _common import EXIT_OK, EXIT_USAGE_ERROR, ToolkitError, ToolkitParser, emit_error  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -131,7 +130,7 @@ CN_TO_EN_SYNONYMS: Dict[str, Tuple[List[str], List[str]]] = {
 # 按长度降序预排，保证最长优先消费
 _SORTED_CN_KEYS = sorted(CN_TO_EN_SYNONYMS.keys(), key=len, reverse=True)
 _FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-_HEADING_RE = re.compile(r"^ {0,3}(#{1,3})[ \t]+(.+?)\s*#*\s*$")
+_HEADING_RE = re.compile(r"^ {0,3}(#{1,3})[ \t]+(.+)$")
 _GUARDRAIL_PREFIX = "> **[AI 现代工具替代护栏]**"
 
 
@@ -161,7 +160,9 @@ def expand_query_terms(query: str) -> Tuple[List[str], List[str], List[str]]:
 
 def split_markdown_sections(path: Path) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     """按 CommonMark 围栏规则安全切分 Markdown 章节（K01），返回 (sections, doc_guardrail)。"""
-    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    # Iterate physical lines only. str.splitlines() also splits Unicode separators.
+    with path.open(encoding="utf-8-sig", errors="replace") as stream:
+        lines = [line.rstrip("\n") for line in stream]
     sections: List[Dict[str, Any]] = []
     doc_guardrail: Optional[str] = None
 
@@ -176,7 +177,10 @@ def split_markdown_sections(path: Path) -> Tuple[List[Dict[str, Any]], Optional[
     if lines and lines[0].strip() == "---":
         for j in range(1, min(len(lines), 40)):
             if lines[j].strip() == "---":
-                idx = j + 1
+                # A pair of thematic breaks can surround ordinary Markdown.
+                header = next((ln for ln in lines[1:j] if ln.strip() and not ln.startswith("# ")), "")
+                if re.match(r"^[\w.-]+:(?:\s|$)", header):
+                    idx = j + 1
                 break
 
     in_fence = False
@@ -236,7 +240,11 @@ def split_markdown_sections(path: Path) -> Tuple[List[Dict[str, Any]], Optional[
         if head_m:
             _flush(line_no - 1)
             level = len(head_m.group(1))
-            title = head_m.group(2).strip()
+            title = head_m.group(2).strip(" \t")
+            # Only separated hash marks close a heading. Preserve names like C#.
+            prefix = title.rstrip("#")
+            if prefix.endswith((" ", "\t")) or not prefix:
+                title = prefix.rstrip(" \t")
             heading_stack = [(lvl, t) for lvl, t in heading_stack if lvl < level]
             heading_stack.append((level, title))
             cur_title = title
@@ -309,7 +317,7 @@ def search_kb(
     scored: List[Tuple[float, str, int, Dict[str, Any]]] = []
 
     for md in md_files:
-        if ".git" in md.parts or md.name == "README.md":
+        if ".git" in md.parts or md.name == "README.md" or not md.is_file():
             continue
         rel_parts = md.relative_to(canon_root).parts
         if not skill and not all_skills and rel_parts and not (rel_parts[0].startswith("ctf-") or rel_parts[0].startswith("awd-")):
@@ -413,7 +421,7 @@ def search_kb(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CTF 弹药库精准章节与行号检索器（CommonMark 围栏感知 + 中英双语分层排序）")
+    parser = ToolkitParser(description="CTF 弹药库精准章节与行号检索器（CommonMark 围栏感知 + 中英双语分层排序）")
     parser.add_argument("query", help="检索关键词（支持中文、英文或多词空格分隔）")
     parser.add_argument("--skill", default=None, help="限定在某个技能目录内搜索（如 ctf-web / ctf-crypto）")
     parser.add_argument("--top", type=int, default=8, help="返回最多结果条数（必须为正整数，默认 8）")

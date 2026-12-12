@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 安全、原子化、可回滚的 CTF-Agent-skills 安装与升级脚本（Linux / macOS，v5.0）
+# 分目录切换、带备份的 CTF-Agent-skills 安装与升级脚本（Linux / macOS，v5.0）
 # 解决 I01/I02/I03/I04：绝对路径转换、源目标重叠检查、暂存预检、完整备份与失败自动回滚。
 set -euo pipefail
 
@@ -40,8 +40,8 @@ for item in "${MANAGED[@]}"; do
 done
 
 TS="$(date +%Y%m%d_%H%M%S)"
-STAGE_DIR="$TARGET_DIR/.ctf_skills_stage_$TS"
-BACKUP_DIR="$TARGET_DIR/.ctf_skills_backup_$TS"
+STAGE_DIR="$(mktemp -d "$TARGET_DIR/.ctf_skills_stage_${TS}_XXXXXX")"
+BACKUP_DIR="$TARGET_DIR/.ctf_skills_backup_${STAGE_DIR##*_stage_}"
 SWAPPED=()
 BACKED_UP=()
 
@@ -52,13 +52,25 @@ rollback() {
   done
   for ((i=${#BACKED_UP[@]}-1; i>=0; i--)); do
     local n="${BACKED_UP[$i]}"
-    [ -e "$BACKUP_DIR/$n" ] && mv "$BACKUP_DIR/$n" "$TARGET_DIR/$n" || true
+    if [ -e "$TARGET_DIR/$n" ] || [ -L "$TARGET_DIR/$n" ] || ! mv "$BACKUP_DIR/$n" "$TARGET_DIR/$n"; then
+      echo "[ERROR] 未能还原 $n，请检查备份 $BACKUP_DIR/$n" >&2
+    fi
   done
   rm -rf "$STAGE_DIR" || true
 }
-trap rollback ERR
 
-mkdir -p "$STAGE_DIR"
+# macOS 自带 Bash 在子 shell 失败时可能不触发父 shell 的 ERR。
+# 在父进程退出时检查原始状态，成功提交所有目录后再解除。
+on_exit() {
+  local status=$?
+  trap - EXIT
+  if [ "$status" -ne 0 ]; then
+    rollback
+  fi
+  exit "$status"
+}
+trap on_exit EXIT
+
 for item in "${MANAGED[@]}"; do
   cp -R "$REPO_ROOT/$item" "$STAGE_DIR/$item"
 done
@@ -77,8 +89,8 @@ STAGE_CLI="$STAGE_DIR/ctf-toolkit/ctf_cli.py"
   python3 "$STAGE_CLI" codec --text "ZmxhZ3tva30=" | grep -q "flag{ok}"
 )
 
-# 先完整备份再原子切换
-mkdir -p "$BACKUP_DIR"
+# 对每个受管目录先备份再切换
+mkdir "$BACKUP_DIR"
 for item in "${MANAGED[@]}"; do
   if [ -e "$TARGET_DIR/$item" ] || [ -L "$TARGET_DIR/$item" ]; then
     mv "$TARGET_DIR/$item" "$BACKUP_DIR/$item"
@@ -92,7 +104,7 @@ done
 # 最终复检
 (cd /tmp && python3 "$TARGET_DIR/ctf-toolkit/ctf_cli.py" search "摩尔斯电码" --skill ctf-misc --top 1 | grep -q "audio.md")
 
-trap - ERR
+trap - EXIT
 rm -rf "$STAGE_DIR"
 if [ "${#BACKED_UP[@]}" -eq 0 ]; then
   rmdir "$BACKUP_DIR" 2>/dev/null || true

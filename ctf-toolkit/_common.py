@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """ctf-toolkit 公共安全 I/O、路径冲突校验、原子写入与统一命令行错误契约模块。"""
+import argparse
 import json
 import os
 import sys
@@ -41,6 +42,13 @@ def emit_error(err: ToolkitError, debug: bool = False) -> int:
         import traceback
         traceback.print_exc(file=sys.stderr)
     return err.exit_code
+
+
+class ToolkitParser(argparse.ArgumentParser):
+    """参数解析错误与业务参数校验共用 stderr JSON 和退出码。"""
+
+    def error(self, message: str) -> None:
+        self.exit(emit_error(ToolkitError(message, "usage_error", EXIT_USAGE_ERROR)))
 
 
 def _canonical_path(path: Path) -> Path:
@@ -134,7 +142,24 @@ def atomic_write_bytes(
             os.fsync(f.fileno())
         if validator is not None:
             validator(tmp_path)
-        os.replace(str(tmp_path), str(out_path))
+        # 预检后可能已有另一个任务写入同名结果，发布动作本身也必须拒绝覆盖。
+        if overwrite:
+            os.replace(tmp_path, out_path)
+        else:
+            try:
+                if os.name == "nt":
+                    os.rename(tmp_path, out_path)  # Windows rename refuses an existing target.
+                else:
+                    os.link(tmp_path, out_path)  # Same directory, exclusive publication.
+            except FileExistsError as exc:
+                raise ToolkitError(
+                    f"输出文件已存在，已保留: {out_path}", "output_exists", EXIT_PATH_CONFLICT,
+                    details={"output": str(out_path)},
+                ) from exc
+            except OSError as exc:
+                raise ToolkitError(f"无法以不覆盖方式发布文件 {out_path}: {exc}", "output_publish_error") from exc
+            if os.name != "nt":
+                tmp_path.unlink()
         return out_path
     except Exception:
         try:
