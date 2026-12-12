@@ -30,6 +30,7 @@ metadata:
 | **代码执行与上传链（Upload/Polyglot/Wrapper/LaTeX）** | [server-side-exec.md](server-side-exec.md)、[server-side-exec-2.md](server-side-exec-2.md) |
 | **反序列化与竞争条件（PHP/Java/Python/SoapClient）** | [server-side-deser.md](server-side-deser.md) |
 | **进阶服务端（解析器差分/Nginx/WeasyPrint/MongoDB/Pongo2/RSC/Gopher）** | [server-side-advanced.md](server-side-advanced.md)、[server-side-advanced-2.md](server-side-advanced-2.md)、[server-side-advanced-3.md](server-side-advanced-3.md)、[server-side-advanced-4.md](server-side-advanced-4.md) |
+| **复杂业务逻辑与状态一致性（库存状态机/幂等键/金额分摊/乱序投影/事务缓存）** | [business-logic-and-state.md](business-logic-and-state.md) |
 | **客户端与浏览器（XSS/CSRF/CSP/DOM/Admin Bot/缓存投毒/走私）** | [client-side.md](client-side.md)、[client-side-advanced.md](client-side-advanced.md) |
 | **认证授权（越权/IDOR/会话/密码重置/登录测试）** | [auth-and-access.md](auth-and-access.md)、[auth-and-access-2.md](auth-and-access-2.md) |
 | **JWT / JWE 与身份基础设施（OAuth/OIDC/SAML/CI）** | [auth-jwt.md](auth-jwt.md)、[auth-infra.md](auth-infra.md) |

@@ -3,27 +3,27 @@
 面向直接装入本机 **Antigravity**（`~/.gemini/config/skills/`）、**Claude Code** 或 **Codex** 的全方向 CTF 技能库与跨平台本地诊断工具箱，无需在 Docker 内重建新 Agent。
 
 > **版本与依赖口径（D01 / D02）**：
-> - **整包版本**：`v5.0`（各模块元信息中 `suite_version: "5.0"`；统计口径仅计入 7 个专项下的 **100 篇专题文档**，不含 9 个 `SKILL.md` 与 `README.md`）。
+> - **整包版本**：`v5.0`（各模块元信息中 `suite_version: "5.0"`；统计口径仅计入 7 个专项下的 **106 篇专题文档**，不含 9 个 `SKILL.md` 与 `README.md`）。
 > - **基础依赖**：Python 3.9+ 标准库即可运行 `ctf_cli.py` 全部 7 个子命令的基础功能（`search`、`file`、`png` 基础结构与 IHDR 修复、`codec`、`rsa`、`elf`、`hid`）。
 > - **可选扩展**：`png --bitplanes` 位平面扫描与图片解码核验需可选安装 `Pillow`（未安装时基础诊断仍正常输出，位平面项显式标记 `dependency_missing`）；原生 Linux 工具（`gdb`/`tshark`/`binwalk`/`exiftool`）与 `SageMath` 属外部另备环境。
 
 ---
 
-## 目录全景（9 个技能入口 + 100 篇专题 + 统一工具箱 + 验收套件）
+## 目录全景（9 个技能入口 + 106 篇专题 + 统一工具箱 + 验收套件）
 
 | 目录 | 角色 | 入口行数 | 专题篇数 | 核心内容 |
 | :--- | :--- | :---: | :---: | :--- |
 | `ctf-playbook/` | **总控大脑** | 110 | — | 目标优先分诊、任务隔离状态、独立约束验算、去预设交付模板、老工具/GUI 现代替代对照 |
 | `awd-playbook/` | **授权 AWD 加固** | 208 | — | 三段式边界（审阅/方案/实施）、版本化观测优先监控 `scripts/awd_fimon.py`、脱敏观察优先 PHP 过滤、全栈加固 |
-| `ctf-web/` | **Web 专项** | 44 | 24 | 离线源码与授权在线分界，含 `domestic-frameworks.md` 国内框架审计清单 |
+| `ctf-web/` | **Web 专项** | 45 | 25 | 离线源码与授权在线分界，含 `domestic-frameworks.md` 国内框架审计与 `business-logic-and-state.md` 复杂业务逻辑状态机审计 |
 | `ctf-crypto/` | **Crypto 专项** | 43 | 20 | 编码与数学分流、强制独立验算，含国密 `domestic-sm.md` |
-| `ctf-reverse/` | **Reverse 专项** | 41 | 22 | 只读静态与隔离运行分界、分页线索，含反编译/Unicorn/MCP 参考 |
+| `ctf-reverse/` | **Reverse 专项** | 42 | 23 | 只读静态与隔离运行分界、分页线索，含反编译/Unicorn/MCP 与 `large-native-binaries.md` 大型多模块原生分析 |
 | `ctf-forensics/` | **Forensics 专项** | 45 | 15 | 先看体积选流式预算、原件只读保护，含 `domestic-forensics.md` |
 | `ctf-misc/` | **Misc 专项** | 45 | 13 | 专项优先、文本与路径区分、CTFd 只读查询与高代价写操作严格隔离 |
-| `ctf-pwn/` | **Pwn 专项** | 38 | 4 | 副本与隔离执行边界、libc 对齐、glibc 堆机制、SROP/Kernel、多架构 QEMU 联合调试 |
+| `ctf-pwn/` | **Pwn 专项** | 42 | 8 | 副本与隔离执行边界、libc 对齐、结构体布局与调试差分、栈帧/格式化字符串/glibc 堆机制、SROP/Kernel、多架构 QEMU 调试 |
 | `ctf-ai-osint/` | **AI/OSINT/Mobile** | 37 | 2 | 多格式模型静态分流（Safetensors/ONNX/PyTorch/Pickle）、OSINT 溯源、Mobile 解包 |
 | `ctf-toolkit/` | **统一工具箱** | — | — | `_common.py` + `ctf_cli.py` + 7 大工具（`kb_search`/`file_triage`/`png_doctor`/`codec_hunter`/`rsa_triage`/`binary_triage`/`usb_hid_decode`）+ `tests/test_toolkit.py` |
-| `benchmark/` | **离线回归验收** | — | — | `run_benchmark.py`（动态从注册表统计用例，覆盖全部 7 子命令与中英检索质量）+ `agent_eval_protocol.md`（盲评对照实验方案） |
+| `benchmark/` | **离线回归验收** | — | — | `run_benchmark.py`（动态从注册表统计用例，覆盖全部 7 子命令与中英检索质量）+ `agent_eval_protocol.md`（盲评对照实验方案）+ `labs/`（Web/Pwn/原生逆向三轨参数化离线实验与判分器） |
 | `docker/` | **可选工具参考** | — | — | 仅存于源码仓库（安装脚本不复制）；`Dockerfile` 标注待实机构建验证，默认不含 `SageMath` 与 `pwndbg` |
 
 > **宿主兼容性状态（E01）**：全部 9 个 `SKILL.md` 的 YAML Frontmatter 已统一仅保留 `name`、`description`、`license`、`metadata` 标准字段（环境建议移入正文），兼容 Antigravity、Claude Code 与本地 `quick_validate.py` 规则；未实测的第三方宿主环境视为“待验证”。
@@ -111,15 +111,21 @@ python3 "$CLI" file ./sample.png --extract-tail ./work/tail.bin
 $env:PYTHONUTF8 = "1"
 $env:PYTHONDONTWRITEBYTECODE = "1"
 python -m unittest -v test_suite
+python -m unittest -v benchmark/labs/test_labs.py
+python -m unittest -v benchmark/labs/test_realistic.py
 python .\benchmark\run_benchmark.py --json-out .\work\bench_report.json
 ```
 
 **Linux / macOS：**
 ```bash
 PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_suite
+PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v benchmark/labs/test_labs.py
+PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v benchmark/labs/test_realistic.py
 PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 python3 ./benchmark/run_benchmark.py --json-out ./work/bench_report.json
 ```
 
 根目录也支持 `python -m unittest discover`。显式运行 `test_suite` 时，未收集到用例会报错。Windows 和 Unix 各自运行本平台的安装测试，另一平台的测试明确标记为跳过。
 
 回归脚本按专项入口中的同目录 Markdown 链接核对专题文件。增删专题时同步更新入口。每组在独立进程中运行，默认限时 60 秒，可用 `--case-timeout` 调整。C1 的 `optional_checks.png_bitplanes` 区分位平面命中和缺少 Pillow 的情况。Python 优化模式也会执行验收检查。
+
+> 三轨离线专项实验（Web 业务逻辑 / Pwn 二进制结构与调试快照 / 含 Linux 多模块 C 编译的原生逆向样本及 `realistic/` 真实原型靶标）的生成与独立判分说明见 [benchmark/labs/README.md](benchmark/labs/README.md)。
