@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -51,6 +52,30 @@ class ReleaseTests(unittest.TestCase):
             rows = json.loads(report.read_text(encoding="utf-8"))["results"]
             self.assertEqual([row["status"] for row in rows], ["FAIL", "PASS"])
             self.assertIn("timeout", rows[0]["detail"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell installer")
+    def test_failed_stage_preserves_other_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            # Cover the old second-resolution stage names throughout PowerShell startup.
+            now = datetime.now()
+            markers = []
+            for offset in range(-1, 16):
+                stamp = (now + timedelta(seconds=offset)).strftime("%Y%m%d_%H%M%S")
+                marker = target / f".ctf_skills_stage_{stamp}" / "marker.txt"
+                marker.parent.mkdir()
+                marker.write_bytes(b"keep")
+                markers.append(marker)
+            failed = subprocess.run(
+                ["powershell", "-NoProfile", "-File", str(ROOT / "install.ps1"),
+                 "-TargetDir", str(target), "-NoUserEnv", "-SimulateFailAt", "stage:ctf-playbook"],
+                capture_output=True, timeout=15,
+            )
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn(b"Simulated failure during staging", failed.stdout)
+            self.assertEqual(set(target.iterdir()), {p.parent for p in markers})
+            for marker in markers:
+                self.assertEqual(marker.read_bytes(), b"keep")
 
     @unittest.skipUnless(os.name == "posix", "Unix Bash installer")
     def test_unix_fresh_install_rollback_and_upgrade(self):
