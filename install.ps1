@@ -4,7 +4,7 @@
 .DESCRIPTION
     解决 I01/I02/I03/I04：
     1. 将目标转为规范绝对路径，严格拒绝源目录与目标目录重合、互为父子或链接越界；
-    2. 先复制到同级暂存目录并完成 9 入口清单 + 跨目录无副作用 CLI 预检；
+    2. 先复制到同级暂存目录并完成技能入口清单 + 跨目录无副作用 CLI 预检；
     3. 切换前将已有同名目录完整备份到带时间戳的备份目录，绝不无备份删除本地改动；
     4. 捕获错误后尝试回滚已切换目录与原用户级环境变量，并恢复当前会话的 Python 环境变量。
 #>
@@ -28,7 +28,8 @@ $Skills = @(
     "ctf-forensics",
     "ctf-misc",
     "ctf-pwn",
-    "ctf-ai-osint"
+    "ctf-ai-osint",
+    "ctf-writeup"
 )
 $ManagedItems = $Skills + @("ctf-toolkit")
 
@@ -114,7 +115,7 @@ try {
     $stagePath = Join-Path $ResolvedTarget ".ctf_skills_stage_$RunId"
     $StageDir = (New-Item -ItemType Directory -Path $stagePath -ErrorAction Stop).FullName
 
-    Write-Host "Staging 9 CTF skills + ctf-toolkit into temporary directory..."
+    Write-Host "Staging $($Skills.Count) CTF skills + ctf-toolkit into temporary directory..."
     foreach ($name in $ManagedItems) {
         if ($SimulateFailAt -and $SimulateFailAt -eq "stage:$name") {
             throw "Simulated failure during staging of $name"
@@ -124,7 +125,7 @@ try {
         Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
     }
 
-    # 4. 在暂存目录执行全套预检（验证 9 入口 + 7 子命令帮助 + 无副作用功能样例，I02 / I04）
+    # 4. 在暂存目录执行全套预检（验证全部技能入口 + 7 子命令帮助 + 无副作用功能样例，I02 / I04）
     $env:PYTHONUTF8 = "1"
     $env:PYTHONDONTWRITEBYTECODE = "1"
     foreach ($s in $Skills) {
@@ -154,7 +155,7 @@ try {
     } finally {
         Pop-Location
     }
-    Write-Host "  [OK] Staging validation passed (9 skills + 7 subcommands)."
+    Write-Host "  [OK] Staging validation passed ($($Skills.Count) skills + 7 subcommands)."
 
     # 5. 依次备份和切换各受管目录（I01 / I02）
     $backupPath = Join-Path $ResolvedTarget ".ctf_skills_backup_$RunId"

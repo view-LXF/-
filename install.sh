@@ -7,7 +7,7 @@ RAW_TARGET="${1:-$HOME/.gemini/config/skills}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SKILLS=(
   ctf-playbook awd-playbook ctf-web ctf-crypto ctf-reverse
-  ctf-forensics ctf-misc ctf-pwn ctf-ai-osint
+  ctf-forensics ctf-misc ctf-pwn ctf-ai-osint ctf-writeup
 )
 MANAGED=("${SKILLS[@]}" "ctf-toolkit")
 
@@ -75,7 +75,7 @@ for item in "${MANAGED[@]}"; do
   cp -R "$REPO_ROOT/$item" "$STAGE_DIR/$item"
 done
 
-# I02 / I04: 在暂存目录执行 9 入口 + 7 子命令帮助 + 无副作用跨 CWD 预检
+# I02 / I04: 在暂存目录执行全部技能入口 + 7 子命令帮助 + 无副作用跨 CWD 预检
 for s in "${SKILLS[@]}"; do
   [ -f "$STAGE_DIR/$s/SKILL.md" ]
 done

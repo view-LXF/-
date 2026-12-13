@@ -630,14 +630,31 @@ class TestCTFToolkitHardened(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", timeout=60,
             )
             self.assertEqual(r_ok.returncode, 0, msg=r_ok.stdout + r_ok.stderr)
+            for rel in ("SKILL.md", "references/formats.md", "agents/openai.yaml"):
+                self.assertEqual((target / "ctf-writeup" / rel).read_bytes(),
+                                 (REPO_ROOT / "ctf-writeup" / rel).read_bytes())
             self.assertEqual((target / "unrelated-skill" / "SKILL.md").read_text(encoding="utf-8"), "unrelated")
             backups = list(target.glob(".ctf_skills_backup_*"))
             self.assertEqual(len(backups), 1)
             self.assertEqual((backups[0] / "ctf-web" / "LOCAL_EDIT.txt").read_text(encoding="utf-8"), "keep_me_safe")
 
-    def test_E01_all_9_skills_frontmatter_strict_keys(self) -> None:
+    def test_writeup_discovery_and_template(self) -> None:
+        for query, expected in (("比赛 WP", "ctf-writeup/SKILL.md"),
+                                ("题解模板", "ctf-writeup/references/formats.md")):
+            with self.subTest(query=query):
+                hits = kb_search.search_kb(query, root=REPO_ROOT, top_k=1)
+                self.assertEqual([hit["file"] for hit in hits], [expected])
+        for skill in ("ctf-playbook", "ctf-writeup"):
+            entry = REPO_ROOT / skill / "SKILL.md"
+            links = re.findall(r"\]\(([^)]+[.]md)\)", entry.read_text(encoding="utf-8"))
+            destination = ("../ctf-writeup/SKILL.md" if skill == "ctf-playbook"
+                           else "references/formats.md")
+            self.assertIn(destination, links)
+            self.assertTrue((entry.parent / destination).is_file())
+
+    def test_E01_all_skills_frontmatter_strict_keys(self) -> None:
         allowed = {"name", "description", "license", "metadata"}
-        skills = ["ctf-playbook", "awd-playbook", "ctf-web", "ctf-crypto", "ctf-reverse", "ctf-forensics", "ctf-misc", "ctf-pwn", "ctf-ai-osint"]
+        skills = ["ctf-playbook", "awd-playbook", "ctf-web", "ctf-crypto", "ctf-reverse", "ctf-forensics", "ctf-misc", "ctf-pwn", "ctf-ai-osint", "ctf-writeup"]
         for s in skills:
             txt = (REPO_ROOT / s / "SKILL.md").read_text(encoding="utf-8")
             m = re.match(r"^---\r?\n(.*?)\r?\n---", txt, re.S)

@@ -87,6 +87,9 @@ class ReleaseTests(unittest.TestCase):
             env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}
             subprocess.run(args, cwd=work, env=env, check=True, timeout=60, capture_output=True)
             self.assertTrue(live.is_file())
+            for rel in ("SKILL.md", "references/formats.md", "agents/openai.yaml"):
+                self.assertEqual((target / "ctf-writeup" / rel).read_bytes(),
+                                 (ROOT / "ctf-writeup" / rel).read_bytes())
             old = target / "ctf-web" / "LOCAL_EDIT.txt"
             old.write_bytes(b"local")
             other = target / "unrelated" / "SKILL.md"

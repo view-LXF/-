@@ -1,7 +1,7 @@
 # 可选 Linux 原生工具容器与 MCP 接入参考（v5.0）
 
 > **重要定位说明**：
-> 1. 本套件核心 9 个技能与 `ctf-toolkit` 直接安装在宿主 Antigravity 技能目录运行，**不依赖 Docker**；本 `docker/` 目录仅存在于源码仓库中供可选参考（`install.ps1` / `install.sh` 不会复制本目录）。
+> 1. 本套件核心 10 个技能与 `ctf-toolkit` 直接安装在宿主 Antigravity 技能目录运行，**不依赖 Docker**；本 `docker/` 目录仅存在于源码仓库中供可选参考（`install.ps1` / `install.sh` 不会复制本目录）。
 > 2. 当前 `Dockerfile` 尚未在本机实机构建，处于 **待构建验证** 状态；构建后建议比对 `/opt/python-versions.lock` 留档。
 
 ---
