@@ -33,6 +33,15 @@ $Skills = @(
 )
 $ManagedItems = $Skills + @("ctf-toolkit")
 
+function Assert-WriteupResources([string]$RootDir) {
+    foreach ($rel in @("ctf-writeup/references/formats.md", "ctf-writeup/agents/openai.yaml")) {
+        $file = Join-Path $RootDir $rel
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) {
+            throw "Missing or empty writeup resource: $rel"
+        }
+    }
+}
+
 function Resolve-RealPath([string]$PathStr) {
     $full = [System.IO.Path]::GetFullPath($PathStr)
     if (Test-Path -LiteralPath $full) {
@@ -88,6 +97,7 @@ try {
             throw "源仓库缺少技能入口文件: $sm"
         }
     }
+    Assert-WriteupResources $RepoRoot
     $srcCli = Join-Path (Join-Path $RepoRoot "ctf-toolkit") "ctf_cli.py"
     if (-not (Test-Path -LiteralPath $srcCli -PathType Leaf)) {
         throw "源仓库缺少统一工具入口: $srcCli"
@@ -135,6 +145,7 @@ try {
         }
     }
 
+    Assert-WriteupResources $StageDir
     $stageCli = Join-Path (Join-Path $StageDir "ctf-toolkit") "ctf_cli.py"
     Push-Location $env:TEMP
     try {
@@ -178,6 +189,7 @@ try {
     }
 
     # 6. 最终生效目录跨 CWD 复检（通过后才更新用户环境变量）
+    Assert-WriteupResources $ResolvedTarget
     $liveCli = Join-Path (Join-Path $ResolvedTarget "ctf-toolkit") "ctf_cli.py"
     if ($SimulateFailAt -eq "verify:final") {
         throw "Simulated failure during final verification"

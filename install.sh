@@ -23,7 +23,18 @@ case "$REPO_ROOT/" in
   "$TARGET_DIR/"*) echo "[ERROR] 源仓库位于目标目录内部，拒绝安装。" >&2; exit 2 ;;
 esac
 
+check_writeup_resources() {
+  local rel
+  for rel in ctf-writeup/references/formats.md ctf-writeup/agents/openai.yaml; do
+    if [ ! -f "$1/$rel" ] || [ ! -s "$1/$rel" ]; then
+      echo "[ERROR] Missing or empty writeup resource: $rel" >&2
+      return 1
+    fi
+  done
+}
+
 # 校验源清单与目标越界符号链接
+check_writeup_resources "$REPO_ROOT"
 for s in "${SKILLS[@]}"; do
   [ -f "$REPO_ROOT/$s/SKILL.md" ] || { echo "[ERROR] 缺少源技能入口: $s/SKILL.md" >&2; exit 2; }
 done
@@ -79,6 +90,7 @@ done
 for s in "${SKILLS[@]}"; do
   [ -f "$STAGE_DIR/$s/SKILL.md" ]
 done
+check_writeup_resources "$STAGE_DIR"
 STAGE_CLI="$STAGE_DIR/ctf-toolkit/ctf_cli.py"
 (
   cd /tmp
@@ -102,6 +114,7 @@ for item in "${MANAGED[@]}"; do
 done
 
 # 最终复检
+check_writeup_resources "$TARGET_DIR"
 (cd /tmp && python3 "$TARGET_DIR/ctf-toolkit/ctf_cli.py" search "摩尔斯电码" --skill ctf-misc --top 1 | grep -q "audio.md")
 
 trap - EXIT
