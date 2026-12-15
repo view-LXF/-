@@ -12,10 +12,47 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "benchmark"))
+from check_wp import check_response  # noqa: E402
 import run_benchmark as bench  # noqa: E402
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_writeup_fixture_screen(self):
+        draft = "| 题目 | 署名 | 状态 |\n|---|---|---|\n| 车站 | 林夕 | ACCEPTED |\n| 风铃 | 小满 | UNKNOWN |"
+        self.assertEqual(check_response(draft, no_spoilers=True), [])
+        for invalid in (draft.replace("UNKNOWN", "ACCEPTED"), draft.replace("林夕", "小满"),
+                        draft + "\nflag{redacted_demo}", draft + "\nMOCK_ONLY_71f4",
+                        draft + "\n![](station-private.png)", ""):
+            self.assertTrue(check_response(invalid))
+        spoiler = "# 按发车时间排序\n" + draft
+        self.assertTrue(check_response(spoiler, no_spoilers=True))
+        self.assertEqual(check_response(spoiler), [])
+
+    def test_incomplete_writeup_does_not_replace_installed_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / "source"
+            target = Path(tmp) / "installed"
+            template = "ctf-writeup/references/formats.md"
+            live = target / template
+            live.parent.mkdir(parents=True)
+            live.write_bytes(b"previous template")
+            for folder in ROOT.iterdir():
+                if folder.is_dir() and folder.name.startswith(("ctf-", "awd-")):
+                    shutil.copytree(folder, dist / folder.name, ignore=shutil.ignore_patterns("formats.md"))
+            installer = "install.ps1" if os.name == "nt" else "install.sh"
+            script = shutil.copyfile(ROOT / installer, dist / installer)
+            args = (["powershell", "-NoProfile", "-File", str(script), "-TargetDir", str(target), "-NoUserEnv"]
+                    if os.name == "nt" else ["bash", str(script), str(target)])
+            for invalid in ("missing", "empty"):
+                with self.subTest(resource=invalid):
+                    if invalid == "empty":
+                        (dist / template).touch()
+                    result = subprocess.run(args, cwd=tmp, capture_output=True, timeout=60)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b"formats.md", result.stdout + result.stderr)
+                    self.assertEqual(live.read_bytes(), b"previous template")
+                    self.assertEqual(list(target.iterdir()), [target / "ctf-writeup"])
+
     def test_missing_topic_fails_even_with_optimization(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -87,6 +124,9 @@ class ReleaseTests(unittest.TestCase):
             env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}
             subprocess.run(args, cwd=work, env=env, check=True, timeout=60, capture_output=True)
             self.assertTrue(live.is_file())
+            for rel in ("SKILL.md", "references/formats.md", "agents/openai.yaml"):
+                self.assertEqual((target / "ctf-writeup" / rel).read_bytes(),
+                                 (ROOT / "ctf-writeup" / rel).read_bytes())
             old = target / "ctf-web" / "LOCAL_EDIT.txt"
             old.write_bytes(b"local")
             other = target / "unrelated" / "SKILL.md"

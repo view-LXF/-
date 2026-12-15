@@ -47,7 +47,7 @@ python3 benchmark/labs/lab.py grade ./work/answers_native.json --native --seed 2
 ## 安全边界与实验纪律
 
 - **仅编译受控源码**：`weave.py` 仅编译仓库自带的 `native/*.c` 与按整数 `--seed` 确定性生成的纯算术 C 文件，**绝不编译或执行外部提交物**。
-- **盲测配合协议**：用于评估模型加载技能前后的真实增量收益时，请结合 [../agent_eval_protocol.md](../agent_eval_protocol.md) 固定模型与预算、使用未公开的新 `--seed` 分别在对照组与实验组中独立执行。
+- **盲测配合协议**：用于评估模型加载技能前后的真实增量收益时，请结合 [../agent_eval_protocol.md](../agent_eval_protocol.md) 固定模型与预算、使用未公开的新 `--seed` 分别在资料组与技能组中独立执行，保持两组可检索的知识库一致。
 - **运行自动化自测**：
   ```bash
   python3 -m unittest -v benchmark/labs/test_labs.py

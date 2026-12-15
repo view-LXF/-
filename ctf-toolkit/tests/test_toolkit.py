@@ -630,14 +630,53 @@ class TestCTFToolkitHardened(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", timeout=60,
             )
             self.assertEqual(r_ok.returncode, 0, msg=r_ok.stdout + r_ok.stderr)
+            for rel in ("SKILL.md", "references/formats.md", "agents/openai.yaml"):
+                self.assertEqual((target / "ctf-writeup" / rel).read_bytes(),
+                                 (REPO_ROOT / "ctf-writeup" / rel).read_bytes())
             self.assertEqual((target / "unrelated-skill" / "SKILL.md").read_text(encoding="utf-8"), "unrelated")
             backups = list(target.glob(".ctf_skills_backup_*"))
             self.assertEqual(len(backups), 1)
             self.assertEqual((backups[0] / "ctf-web" / "LOCAL_EDIT.txt").read_text(encoding="utf-8"), "keep_me_safe")
 
-    def test_E01_all_9_skills_frontmatter_strict_keys(self) -> None:
+    def test_writeup_discovery_and_template(self) -> None:
+        entry_file = "ctf-writeup/SKILL.md"
+        formats = "ctf-writeup/references/formats.md"
+        for query, expected, content in (
+            ("比赛 WP", entry_file, "已有材料"),
+            ("比赛WP", entry_file, "已有材料"),
+            ("写ctf比赛wp", entry_file, "已有材料"),
+            ("写比赛WP", entry_file, "已有材料"),
+            ("写WP", entry_file, "已有材料"),
+            ("write-up", entry_file, "已有材料"),
+            ("题解模板", formats, "核验与结果"),
+            ("WP模板", formats, "核验与结果"),
+            ("CTF比赛WP模板", formats, "核验与结果"),
+            ("整场复盘", formats, "赛中状态"),
+            ("单题成稿示例", formats, "0x42 XOR 0x45 = 0x07"),
+        ):
+            with self.subTest(query=query):
+                hits = kb_search.search_kb(query, root=REPO_ROOT, top_k=1)
+                self.assertEqual([hit["file"] for hit in hits], [expected])
+                hit = hits[0]
+                lines = (REPO_ROOT / expected).read_text(encoding="utf-8").splitlines()
+                section = "\n".join(lines[hit["start_line"] - 1:hit["end_line"]])
+                self.assertIn(content, section)
+                if "模板" in query or query == "整场复盘":
+                    self.assertEqual(section.count("```"), 2)
+                    self.assertTrue(section.rstrip().endswith("```"))
+        for query in ("CTF不存在的主题", "123不存在的主题"):
+            self.assertEqual(kb_search.search_kb(query, root=REPO_ROOT), [])
+        for skill in ("ctf-playbook", "ctf-writeup"):
+            entry = REPO_ROOT / skill / "SKILL.md"
+            links = re.findall(r"\]\(([^)]+[.]md)\)", entry.read_text(encoding="utf-8"))
+            destination = ("../ctf-writeup/SKILL.md" if skill == "ctf-playbook"
+                           else "references/formats.md")
+            self.assertIn(destination, links)
+            self.assertTrue((entry.parent / destination).is_file())
+
+    def test_E01_all_skills_frontmatter_strict_keys(self) -> None:
         allowed = {"name", "description", "license", "metadata"}
-        skills = ["ctf-playbook", "awd-playbook", "ctf-web", "ctf-crypto", "ctf-reverse", "ctf-forensics", "ctf-misc", "ctf-pwn", "ctf-ai-osint"]
+        skills = ["ctf-playbook", "awd-playbook", "ctf-web", "ctf-crypto", "ctf-reverse", "ctf-forensics", "ctf-misc", "ctf-pwn", "ctf-ai-osint", "ctf-writeup"]
         for s in skills:
             txt = (REPO_ROOT / s / "SKILL.md").read_text(encoding="utf-8")
             m = re.match(r"^---\r?\n(.*?)\r?\n---", txt, re.S)

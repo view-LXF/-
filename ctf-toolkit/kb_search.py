@@ -136,7 +136,12 @@ _GUARDRAIL_PREFIX = "> **[AI 现代工具替代护栏]**"
 
 def expand_query_terms(query: str) -> Tuple[List[str], List[str], List[str]]:
     """提取原始词，并用最长匹配优先把中文安全术语展开为 (raw_terms, specific_en, generic_en)。"""
-    raw_terms = [t.lower() for t in re.findall(r"[A-Za-z0-9_.\-/\u4e00-\u9fff]+", query) if t]
+    # 分开相邻的中英文词，保留 ASCII 文件名、路径及带连字符的术语。
+    tokens = re.findall(r"[A-Za-z0-9_.\-/]+|[\u4e00-\u9fff]+", query.lower())
+    raw_terms = ["writeup" if t == "write-up" else t for t in tokens if t.strip("_.-/")]
+    # 混排时不能仅靠通用前缀 CTF 或孤立数字召回无关章节。
+    if any(re.match(r"[\u4e00-\u9fff]", t) for t in raw_terms):
+        raw_terms = [t for t in raw_terms if t != "ctf" and not t.isdigit()]
     specific_en: List[str] = []
     generic_en: List[str] = []
 
