@@ -14,14 +14,23 @@ RULES = {
     "session": (
         r"(?<![a-z0-9_])(?:authorization|proxy-authorization|cookie|set-cookie|"
         r"session(?:id)?|access[_-]?token|refresh[_-]?token|token|api[_-]?key|"
-        r"password|passwd|secret)['\"]?\s*[:=]"
+        r"password|passwd|secret|密码|口令|访问令牌|刷新令牌|会话标识|密钥)"
+        r"['\"*\x60_]{0,3}\s*[:=]"
     ),
     "private-key": r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
     "local-path": r"(?:[a-z]:[\\/](?:users|documents and settings)[\\/]|/(?:users|home)/|file://)",
-    "private-link": r"https?://(?:[^/\s?#]+@|localhost\b|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|\[::1\])",
+    "private-link": (
+        r"https?://(?:[^/\s?#]+@|localhost\b|127\.|10\.|192\.168\.|169\.254\."
+        r"|172\.(?:1[6-9]|2\d|3[01])\.|\[(?:::1\]|f[cd][\da-f]{2}:|fe[89ab][\da-f]:))"
+    ),
     "contact": r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[a-z]{2,}\b",
     "hidden-comment": r"<!--",
-    "attachment": r"!\[|<(?:img|video|audio|iframe|object|embed|source|svg)\b|data:image/",
+    "attachment": (
+        r"!\[|<(?:img|video|audio|iframe|object|embed|source|svg)\b|data:image/"
+        r"|(?:\]\(\s*|^\s{0,3}\[[^\]]+\]:\s*|href\s*=\s*['\"])<?[^<>\n?#)\"'\]]*"
+        r"\.(?:pdf|docx?|xlsx?|pptx?|zip|rar|7z|tar|gz|pcap(?:ng)?|har|log|png|jpe?g|webp|gif)"
+        r"(?=[?#\s)>\"']|$)"
+    ),
 }
 CHECKS = [(name, re.compile(expr, re.I)) for name, expr in RULES.items()]
 

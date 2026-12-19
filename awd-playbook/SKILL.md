@@ -8,7 +8,7 @@ description: >-
 license: MIT
 metadata:
   suite_version: "5.0"
-  skill_version: "3.1"
+  skill_version: "3.2"
 ---
 
 # AWD Playbook（授权攻防赛 · 安全可恢复加固与复盘版 v5.0）
@@ -167,7 +167,11 @@ python3 scripts/awd_fimon.py scan \
   --maintenance-lock "$AWD_TASK_DIR/state/.maintenance.lock"
 ```
 
-扫描必须使用建基线时的站点目录。`enforce` 必须用 `--immutable` 指定至少一个相对路径，扫描时的 `--exclude` 只追加排除项。默认检查状态目录下的 `.maintenance.lock`，也可指定锁路径。维护前先建锁并等当前扫描结束，避免与文件替换并发。
+扫描必须使用建基线时的站点目录。`enforce` 必须用 `--immutable` 指定至少一个相对路径，扫描时的 `--exclude` 只追加排除项。默认检查状态目录下的 `.maintenance.lock`，也可指定锁路径。
+
+- 维护前先建锁并等待当前扫描结束。写入前会复查维护锁和现有文件内容，但复查与替换之间仍有时间差。发现锁后本轮不再执行新的隔离或恢复，之前的动作不会撤销。查看 `events` 确认实际操作。
+- 发现文件与目录互换时报告 `type_conflict` 并保留现场。恢复缺失文件使用同目录硬链接，若路径被重新创建或文件系统不支持硬链接，报告 `restore_deleted` 错误，请人工核对。
+- 旧版基线的 `skipped` 若含 `read_error`，脚本拒绝批准。已批准的此类基线仅观察，报告 `baseline` 错误。先核对缺失项，再用可信副本另建版本并审核。
 
 退出码 `0` 表示完成，仍需查看 `events`。`1` 表示存在逐项错误，核对 `errors` 和已经执行的操作。`2` 表示参数或运行失败。不要在扫描失败时自动重建基线。
 

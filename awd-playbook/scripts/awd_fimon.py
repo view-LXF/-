@@ -16,7 +16,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 
 def sha256_file(path: Path) -> str:
@@ -102,7 +102,22 @@ def _load_manifest(state_dir: Path, version: str) -> Dict[str, Any]:
     return manifest
 
 
-def _restore(files: Path, web: Path, rel: str, expected: str) -> None:
+def _incomplete_paths(manifest: Dict[str, Any]) -> List[str]:
+    """Legacy snapshots recorded copy errors in skipped instead of aborting."""
+    return [
+        _relative_path(item["path"]) for item in manifest.get("skipped", [])
+        if item["reason"].startswith("read_error")
+    ]
+
+
+def _require_unchanged(web: Path, rel: str, observed: str) -> None:
+    current = _plain_path(web, rel)
+    if not current.is_file() or sha256_file(current) != observed:
+        raise ValueError("文件在扫描后已变化，已保留现场，请重新核对")
+
+
+def _restore(files: Path, web: Path, rel: str, expected: str, observed: Optional[str],
+             can_write: Callable[[], bool]) -> bool:
     source = _plain_path(files, rel)
     dst = _plain_path(web, rel)
     if not source.is_file() or not is_within_root(source, files):
@@ -115,7 +130,16 @@ def _restore(files: Path, web: Path, rel: str, expected: str) -> None:
         shutil.copy2(source, staged)
         if sha256_file(staged) != expected:
             raise ValueError("基线副本完整性不符，中止恢复")
-        os.replace(staged, dst)
+        if observed is not None:
+            _require_unchanged(web, rel, observed)
+        if not can_write():
+            return False
+        if observed is None:
+            # Publish only if still missing. Never overwrite a concurrent recreation.
+            os.link(staged, dst)
+        else:
+            os.replace(staged, dst)
+        return True
     finally:
         staged.unlink(missing_ok=True)
 
@@ -205,6 +229,8 @@ def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixe
 def approve_baseline(state_dir: Path, version: str) -> Dict[str, Any]:
     """显式审核并批准指定版本基线，校验副本摘要完整一致后写入批准标记（A02）。"""
     manifest = _load_manifest(state_dir, version)
+    if _incomplete_paths(manifest):
+        raise ValueError("基线含读取失败记录，无法批准，请先人工核对")
     ver_dir = _version_dir(state_dir, version)
     mpath = ver_dir / "manifest.json"
     files_dir = _plain_path(ver_dir, "files")
@@ -247,22 +273,39 @@ def scan_once(
 
     files_backup = _plain_path(_version_dir(state_dir, version), "files")
     baseline_files: Dict[str, str] = manifest["files"]
-    norm_excludes = _prefixes(manifest.get("excluded_prefixes", []) + (exclude_prefixes or []))
+    # Only infer directories from listed files. Compare paths using native case rules.
+    baseline_paths = {Path(name): name for name in baseline_files}
+    baseline_dirs = {parent for name in baseline_paths for parent in name.parents}
+    incomplete = _incomplete_paths(manifest)
+    norm_excludes = _prefixes(manifest.get("excluded_prefixes", []) + (exclude_prefixes or [])) + incomplete
 
     lock = maintenance_lock or state_dir / ".maintenance.lock"
     in_maintenance = lock.exists() or _linked(lock)
-    effective_mode = "observe" if (mode != "enforce" or in_maintenance) else "enforce"
+
+    def _can_write() -> bool:
+        nonlocal in_maintenance
+        # Once maintenance is seen, keep this pass read-only even if the lock is removed.
+        in_maintenance = in_maintenance or lock.exists() or _linked(lock)
+        return mode == "enforce" and not in_maintenance and not incomplete
 
     def _is_excluded(rel: str) -> bool:
         return _matches(rel, norm_excludes)
 
     def _is_enforceable(rel: str) -> bool:
-        return not _is_excluded(rel) and _matches(rel, norm_immut)
+        return _matches(rel, norm_immut) and _can_write()
 
     events: List[Dict[str, Any]] = []
-    errors: List[Dict[str, Any]] = []
+    errors: List[Dict[str, Any]] = [
+        {"path": rel, "stage": "baseline", "error": "旧基线记录读取失败，整轮仅观察，请人工核对"}
+        for rel in incomplete
+    ]
     current_files = set()
     skipped_dirs = set()
+
+    def type_conflict(rel: str) -> None:
+        skipped_dirs.add(real_web / rel)
+        errors.append({"path": rel, "stage": "type_conflict", "error": "文件和目录类型不一致，请人工复核"})
+        events.append({"kind": "type_conflict", "path": rel, "action": "observed"})
 
     def walk_error(exc: OSError) -> None:
         path = Path(exc.filename or real_web)
@@ -289,6 +332,9 @@ def scan_once(
                 skipped_dirs.add(dp)
                 events.append({"kind": "symlink_skipped", "path": rel_d, "action": "observed_only"})
                 continue
+            if Path(rel_d) in baseline_paths:
+                type_conflict(rel_d)
+                continue
             kept_dirs.append(d)
         dirnames[:] = kept_dirs
 
@@ -297,36 +343,44 @@ def scan_once(
             rel_f = f"{rel_dir}/{fname}" if rel_dir else fname
             if _is_excluded(rel_f):
                 continue
-            current_files.add(rel_f)
+            baseline_name = baseline_paths.get(Path(rel_f))
+            if baseline_name is not None:
+                current_files.add(baseline_name)
             try:
                 if _linked(fp) or not fp.is_file() or not is_within_root(fp, real_web):
                     events.append({"kind": "symlink_or_escape_blocked", "path": rel_f, "action": "blocked_no_follow"})
+                    continue
+                if Path(rel_f) in baseline_dirs:
+                    type_conflict(rel_f)
                     continue
                 cur_sha = sha256_file(fp)
             except OSError as exc:
                 errors.append({"path": rel_f, "stage": "hash", "error": str(exc)})
                 continue
 
-            if rel_f not in baseline_files:
+            if baseline_name is None:
                 ev: Dict[str, Any] = {"kind": "new_file", "path": rel_f, "sha256": cur_sha, "action": "observed"}
-                if effective_mode == "enforce" and _is_enforceable(rel_f):
+                if _is_enforceable(rel_f):
                     q_name = f"{int(time.time())}_{uuid.uuid4().hex[:8]}_{cur_sha[:8]}_{_safe_rel_token(rel_f)}"
                     try:
                         quarantine_dir = _plain_path(state_dir, "quarantine")
-                        _ensure_private_dir(quarantine_dir)
-                        q_dst = quarantine_dir / q_name
-                        shutil.move(str(fp), str(q_dst))
-                        ev["action"] = "quarantined"
-                        ev["quarantine_path"] = str(q_dst)
+                        _require_unchanged(real_web, rel_f, cur_sha)
+                        if _can_write():
+                            _ensure_private_dir(quarantine_dir)
+                            q_dst = quarantine_dir / q_name
+                            shutil.move(str(fp), str(q_dst))
+                            ev["action"] = "quarantined"
+                            ev["quarantine_path"] = str(q_dst)
                     except (OSError, ValueError) as exc:
                         errors.append({"path": rel_f, "stage": "quarantine", "error": str(exc)})
                 events.append(ev)
-            elif cur_sha != baseline_files[rel_f]:
-                ev = {"kind": "modified", "path": rel_f, "expected_sha256": baseline_files[rel_f], "actual_sha256": cur_sha, "action": "observed"}
-                if effective_mode == "enforce" and _is_enforceable(rel_f):
+            elif cur_sha != baseline_files[baseline_name]:
+                expected = baseline_files[baseline_name]
+                ev = {"kind": "modified", "path": rel_f, "expected_sha256": expected, "actual_sha256": cur_sha, "action": "observed"}
+                if _is_enforceable(rel_f):
                     try:
-                        _restore(files_backup, real_web, rel_f, baseline_files[rel_f])
-                        ev["action"] = "restored"
+                        if _restore(files_backup, real_web, rel_f, expected, cur_sha, _can_write):
+                            ev["action"] = "restored"
                     except (OSError, ValueError) as exc:
                         errors.append({"path": rel_f, "stage": "restore_modified", "error": str(exc)})
                 events.append(ev)
@@ -335,13 +389,13 @@ def scan_once(
     for rel_f, expected_sha in baseline_files.items():
         if _is_excluded(rel_f) or rel_f in current_files:
             continue
-        if skipped_dirs.intersection((real_web / rel_f).parents):
+        if (real_web / rel_f) in skipped_dirs or skipped_dirs.intersection((real_web / rel_f).parents):
             continue
         ev = {"kind": "deleted", "path": rel_f, "expected_sha256": expected_sha, "action": "observed"}
-        if effective_mode == "enforce" and _is_enforceable(rel_f):
+        if _is_enforceable(rel_f):
             try:
-                _restore(files_backup, real_web, rel_f, expected_sha)
-                ev["action"] = "restored"
+                if _restore(files_backup, real_web, rel_f, expected_sha, None, _can_write):
+                    ev["action"] = "restored"
             except (OSError, ValueError) as exc:
                 errors.append({"path": rel_f, "stage": "restore_deleted", "error": str(exc)})
         events.append(ev)
@@ -350,7 +404,7 @@ def scan_once(
         "ok": not errors,
         "baseline_version": version,
         "requested_mode": mode,
-        "effective_mode": effective_mode,
+        "effective_mode": "observe" if in_maintenance or incomplete else mode,
         "in_maintenance_window": in_maintenance,
         "events_count": len(events),
         "errors_count": len(errors),

@@ -77,6 +77,77 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(list(other.iterdir()), [])
         self.assertFalse((self.site / "data").exists())
 
+    def test_file_replaced_by_directory_preserves_contents(self):
+        self.page.unlink()
+        self.page.mkdir()
+        note = self.page / "draft.txt"
+        note.write_bytes(b"unpublished")
+        result = self.enforce()
+        self.assertTrue(note.is_file())
+        self.assertEqual(note.read_bytes(), b"unpublished")
+        self.assertFalse((self.state / "quarantine").exists())
+        self.assertFalse(result["ok"])
+        self.assertEqual([event["kind"] for event in result["events"]], ["type_conflict"])
+
+    def test_directory_replaced_by_file_is_left_for_review(self):
+        self.page.unlink()
+        self.page.parent.rmdir()
+        self.page.parent.write_bytes(b"work in progress")
+        result = self.enforce()
+        self.assertTrue(self.page.parent.is_file())
+        self.assertEqual(self.page.parent.read_bytes(), b"work in progress")
+        self.assertFalse(result["ok"])
+        self.assertEqual([event["kind"] for event in result["events"]], ["type_conflict"])
+
+    def during_restore(self, callback):
+        copy = monitor.shutil.copy2
+
+        def copy_then_change(source, staged):
+            copy(source, staged)
+            callback()
+
+        with patch.object(monitor.shutil, "copy2", copy_then_change):
+            return self.enforce()
+
+    def test_lock_appears_after_staging(self):
+        self.page.write_bytes(b"edit")
+        result = self.during_restore((self.state / ".maintenance.lock").touch)
+        self.assertEqual(self.page.read_bytes(), b"edit")
+        self.assertEqual(result["effective_mode"], "observe")
+        self.assertTrue(result["in_maintenance_window"])
+        self.assertEqual(result["events"][0]["action"], "observed")
+        self.assertEqual(list(self.page.parent.iterdir()), [self.page])
+
+    def test_concurrent_edit_or_recreation_is_not_overwritten(self):
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                if missing:
+                    self.page.unlink()
+                else:
+                    self.page.write_bytes(b"edit")
+                result = self.during_restore(lambda: self.page.write_bytes(b"new work"))
+                self.assertEqual(self.page.read_bytes(), b"new work")
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["events"][0]["action"], "observed")
+                self.assertEqual(list(self.page.parent.iterdir()), [self.page])
+
+    def test_lock_during_hash_prevents_quarantine(self):
+        extra = self.page.parent / "notes.txt"
+        extra.write_bytes(b"notes")
+        digest = monitor.sha256_file
+
+        def start_maintenance(path):
+            value = digest(path)
+            if path == extra:
+                (self.state / ".maintenance.lock").touch()
+            return value
+
+        with patch.object(monitor, "sha256_file", start_maintenance):
+            result = self.enforce()
+        self.assertTrue(extra.exists())
+        self.assertFalse((self.state / "quarantine").exists())
+        self.assertTrue(result["in_maintenance_window"])
+
     def test_bad_backup_returns_partial_failure_and_preserves_file(self):
         self.page.write_bytes(b"edit")
         (self.state / "baselines/v1/files/app/page.txt").write_bytes(b"damaged")
@@ -90,6 +161,35 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(report["errors"][0]["stage"], "restore_modified")
         self.assertEqual(self.page.read_bytes(), b"edit")
         self.assertEqual(list(self.page.parent.iterdir()), [self.page])
+
+    def test_previous_incomplete_snapshot_cannot_quarantine_skipped_file(self):
+        # Earlier snapshots retained a read_error entry instead of aborting creation.
+        note = self.page.parent / "notes.txt"
+        note.write_bytes(b"previously unreadable")
+        manifest = self.state / "baselines/v1/manifest.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["skipped"].append({"path": "app/notes.txt", "reason": "read_error:unavailable"})
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        self.page.write_bytes(b"pending review")
+        report = monitor.scan_once(self.site, self.state, "v1")
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["errors"][0]["stage"], "baseline")
+        result = self.enforce()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["effective_mode"], "observe")
+        self.assertEqual(self.page.read_bytes(), b"pending review")
+        self.assertEqual(note.read_bytes(), b"previously unreadable")
+        self.assertFalse((self.state / "quarantine").exists())
+        with self.assertRaises(ValueError):
+            monitor.approve_baseline(self.state, "v1")
+
+    def test_missing_file_on_storage_without_hard_links(self):
+        self.page.unlink()
+        with patch.object(os, "link", side_effect=OSError("unsupported")):
+            result = self.enforce()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["errors"][0]["stage"], "restore_deleted")
+        self.assertEqual(list(self.page.parent.iterdir()), [])
 
     def test_copy_failure_cannot_publish_incomplete_baseline(self):
         with patch.object(monitor.shutil, "copy2", side_effect=OSError("copy failed")):
