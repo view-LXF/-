@@ -34,7 +34,7 @@ $Skills = @(
 $ManagedItems = $Skills + @("ctf-toolkit")
 
 function Assert-WriteupResources([string]$RootDir) {
-    foreach ($rel in @("ctf-writeup/references/formats.md", "ctf-writeup/agents/openai.yaml")) {
+    foreach ($rel in @("ctf-writeup/references/formats.md", "ctf-writeup/agents/openai.yaml", "ctf-writeup/scripts/check_publication.py")) {
         $file = Join-Path $RootDir $rel
         if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) {
             throw "Missing or empty writeup resource: $rel"
@@ -93,8 +93,8 @@ try {
     # 2. 校验全部源清单完整存在
     foreach ($s in $Skills) {
         $sm = Join-Path (Join-Path $RepoRoot $s) "SKILL.md"
-        if (-not (Test-Path -LiteralPath $sm -PathType Leaf)) {
-            throw "源仓库缺少技能入口文件: $sm"
+        if (-not (Test-Path -LiteralPath $sm -PathType Leaf) -or (Get-Item -LiteralPath $sm).Length -eq 0) {
+            throw "Missing or empty skill entry: $sm"
         }
     }
     Assert-WriteupResources $RepoRoot
@@ -111,6 +111,9 @@ try {
         $dstPath = Join-Path $ResolvedTarget $item
         if (Test-Path -LiteralPath $dstPath) {
             $gi = Get-Item -LiteralPath $dstPath -Force
+            if (-not $gi.PSIsContainer) {
+                throw "Refusing to replace a non-directory: $dstPath"
+            }
             if ($gi.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
                 $linkReal = Resolve-RealPath $dstPath
                 if (-not $linkReal.TrimEnd('\').ToLowerInvariant().StartsWith($RealTarget.TrimEnd('\').ToLowerInvariant() + "\")) {
@@ -140,8 +143,8 @@ try {
     $env:PYTHONDONTWRITEBYTECODE = "1"
     foreach ($s in $Skills) {
         $stageSm = Join-Path (Join-Path $StageDir $s) "SKILL.md"
-        if (-not (Test-Path -LiteralPath $stageSm -PathType Leaf)) {
-            throw "暂存校验失败：缺少 $stageSm"
+        if (-not (Test-Path -LiteralPath $stageSm -PathType Leaf) -or (Get-Item -LiteralPath $stageSm).Length -eq 0) {
+            throw "Missing or empty skill entry: $stageSm"
         }
     }
 

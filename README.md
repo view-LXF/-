@@ -13,16 +13,16 @@
 
 | 目录 | 角色 | 入口行数 | 专题篇数 | 核心内容 |
 | :--- | :--- | :---: | :---: | :--- |
-| `ctf-playbook/` | **总控大脑** | 111 | — | 目标优先分诊、任务隔离状态、独立约束验算、去预设交付模板、老工具/GUI 现代替代对照 |
-| [`ctf-writeup/`](ctf-writeup/SKILL.md) | **比赛 WP 写作** | 38 | — | 从记录撰写单题题解、整场复盘与主办方交稿，区分赛中进展、赛后补解和平台反馈，检查公开版脱敏 |
-| `awd-playbook/` | **授权 AWD 加固** | 208 | — | 三段式边界（审阅/方案/实施）、版本化观测优先监控 `scripts/awd_fimon.py`、脱敏观察优先 PHP 过滤、全栈加固 |
-| `ctf-web/` | **Web 专项** | 45 | 25 | 离线源码与授权在线分界，含 `domestic-frameworks.md` 国内框架审计与 `business-logic-and-state.md` 复杂业务逻辑状态机审计 |
-| `ctf-crypto/` | **Crypto 专项** | 43 | 20 | 编码与数学分流、强制独立验算，含国密 `domestic-sm.md` |
-| `ctf-reverse/` | **Reverse 专项** | 42 | 23 | 只读静态与隔离运行分界、分页线索，含反编译/Unicorn/MCP 与 `large-native-binaries.md` 大型多模块原生分析 |
-| `ctf-forensics/` | **Forensics 专项** | 45 | 15 | 先看体积选流式预算、原件只读保护，含 `domestic-forensics.md` |
-| `ctf-misc/` | **Misc 专项** | 45 | 13 | 专项优先、文本与路径区分、CTFd 只读查询与高代价写操作严格隔离 |
-| `ctf-pwn/` | **Pwn 专项** | 42 | 8 | 副本与隔离执行边界、libc 对齐、结构体布局与调试差分、栈帧/格式化字符串/glibc 堆机制、SROP/Kernel、多架构 QEMU 调试 |
-| `ctf-ai-osint/` | **AI/OSINT/Mobile** | 37 | 2 | 多格式模型静态分流（Safetensors/ONNX/PyTorch/Pickle）、OSINT 溯源、Mobile 解包 |
+| `ctf-playbook/` | **总控大脑** | 112 | — | 目标优先分诊、任务隔离状态、独立约束验算、去预设交付模板、老工具/GUI 现代替代对照 |
+| [`ctf-writeup/`](ctf-writeup/SKILL.md) | **比赛 WP 写作** | 44 | — | 从记录撰写单题题解、整场复盘与主办方交稿，分栏核对署名、赛中进展、赛后补解和平台反馈，检查公开版脱敏 |
+| [`awd-playbook/`](awd-playbook/SKILL.md) | **授权 AWD 加固** | 211 | — | 文件监控默认只读，`enforce` 必须指定 `--immutable` 相对路径，扫描时 `--exclude` 追加到基线排除项。另含脱敏观察优先 PHP 过滤与全栈加固 |
+| `ctf-web/` | **Web 专项** | 47 | 25 | 离线源码与授权在线分界，含 `domestic-frameworks.md` 国内框架审计与 `business-logic-and-state.md` 复杂业务逻辑状态机审计 |
+| `ctf-crypto/` | **Crypto 专项** | 45 | 20 | 编码与数学分流、强制独立验算，含国密 `domestic-sm.md` |
+| `ctf-reverse/` | **Reverse 专项** | 44 | 23 | 只读静态与隔离运行分界、分页线索，含反编译/Unicorn/MCP 与 `large-native-binaries.md` 大型多模块原生分析 |
+| `ctf-forensics/` | **Forensics 专项** | 47 | 15 | 先看体积选流式预算、原件只读保护，含 `domestic-forensics.md` |
+| `ctf-misc/` | **Misc 专项** | 47 | 13 | 专项优先、文本与路径区分、CTFd 只读查询与高代价写操作严格隔离 |
+| `ctf-pwn/` | **Pwn 专项** | 44 | 8 | 副本与隔离执行边界、libc 对齐、结构体布局与调试差分、栈帧/格式化字符串/glibc 堆机制、SROP/Kernel、多架构 QEMU 调试 |
+| `ctf-ai-osint/` | **AI/OSINT/Mobile** | 39 | 2 | 多格式模型静态分流（Safetensors/ONNX/PyTorch/Pickle）、OSINT 溯源、Mobile 解包 |
 | `ctf-toolkit/` | **统一工具箱** | — | — | `_common.py` + `ctf_cli.py` + 7 大工具（`kb_search`/`file_triage`/`png_doctor`/`codec_hunter`/`rsa_triage`/`binary_triage`/`usb_hid_decode`）+ `tests/test_toolkit.py` |
 | `benchmark/` | **离线回归验收** | — | — | `run_benchmark.py`（动态从注册表统计用例，覆盖全部 7 子命令与中英检索质量）+ `agent_eval_protocol.md`（盲评对照实验方案）+ `labs/`（Web/Pwn/原生逆向三轨参数化离线实验与判分器） |
 | `docker/` | **可选工具参考** | — | — | 仅存于源码仓库（安装脚本不复制）；`Dockerfile` 标注待实机构建验证，默认不含 `SageMath` 与 `pwndbg` |
@@ -43,11 +43,25 @@
 
 参见[题解模板与离线示例](ctf-writeup/references/formats.md)。写作技能可以单独使用，无需安装工具箱。默认只整理现有材料，不会自动提交答案或发布文章。
 
+### 发布前检查
+
+10 个技能入口分别说明了哪些信息不宜随稿公开。交接时使用脱敏副本，内部材料和公开稿分开保存。可在仓库根目录用 Python 3.9+ 对单份 UTF-8 文本做离线初筛。
+
+```sh
+python ctf-writeup/scripts/check_publication.py "公开稿.md"
+```
+
+脚本只读指定文件，不打开链接、不上传材料、不回显原文。它会按行号提示疑似 Flag、中英文会话及口令字段、私钥标记、本地路径、内部链接、邮箱、隐藏注释和附件。返回 `0` 表示未匹配已知标记，`1` 表示有待复核项，`2` 表示未能完成检查。图片和常见文档、压缩包链接会提示人工核对。跨行内容、自定义格式、附件内容和元数据仍需人工检查。
+
+仓库中的 `benchmark/check_wp.py` 只适用于 E8 虚构样例。把题名、署名、平台状态各放一列，状态栏单独填英文状态码，说明写进依据栏。代码块里的示例表不计入成绩，示例和注释仍参与敏感内容检查。返回 `0` 表示初筛通过，`1` 表示样例检查未通过，`2` 表示文件读取或参数错误。
+
 ---
 
 ## 安装与升级
 
-安装器在源目录、暂存目录与最终安装目录核对 WP 模板和界面配置，切换前检查 10 个技能入口和 7 个子命令，再按目录备份并替换同名项。请暂停使用这些技能后再升级，切换期间可能同时看到新旧版本。脚本捕获到切换或复检错误时会尝试回滚。断电、进程被终止或文件被锁定时可能需要从备份手动恢复。升级前请另存本地改动，完成后核对安装日志和备份路径。
+安装器在源目录、暂存目录与最终安装目录核对 WP 模板、界面配置和公开稿检查脚本。切换前检查 10 个技能入口和 7 个子命令。入口为零字节或目标下有同名普通文件时停止安装。通过检查后按目录备份并替换同名项。
+
+请暂停使用这些技能后再升级，切换期间可能同时看到新旧版本。脚本捕获到切换或复检错误时会尝试回滚。断电、进程被终止或文件被锁定时可能需要从备份手动恢复。升级前请另存本地改动，完成后核对安装日志和备份路径。
 
 ### Windows PowerShell
 ```powershell

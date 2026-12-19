@@ -8,7 +8,7 @@ description: >-
 license: MIT
 metadata:
   suite_version: "5.0"
-  skill_version: "3.0"
+  skill_version: "3.4"
 ---
 
 # AWD Playbook（授权攻防赛 · 安全可恢复加固与复盘版 v5.0）
@@ -100,24 +100,16 @@ $awd_rules = [
     'xss_script' => '/<\s*script\b/is',
 ];
 
-function awd_sanitize_field($s) {
-    // 转义换行与控制字符防日志注入，并截短
-    return substr(preg_replace('/[\x00-\x1F\x7F]+/', ' ', (string)$s), 0, 120);
-}
-
-function awd_record_hit($source, $field_name, $rule_name) {
-    // 严格脱敏：仅记时间、请求ID、纯路径(去查询串)、来源、字段名与命中规则；绝不记录参数值与 Cookie 原文
+function awd_record_hit($source, $rule_name) {
+    // 只记脚本定义的来源类型和规则名。请求路径和字段名也可能含有个人信息。
     $req_id = bin2hex(random_bytes(6));
-    $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
     $line = sprintf(
-        "[%s] req=%s mode=%s path=%s src=%s field=%s rule=%s\n",
+        "[%s] req=%s mode=%s src=%s rule=%s\n",
         gmdate('Y-m-d\TH:i:s\Z'),
         $req_id,
         AWD_WAF_MODE,
-        awd_sanitize_field($path),
-        awd_sanitize_field($source),
-        awd_sanitize_field($field_name),
-        awd_sanitize_field($rule_name)
+        $source,
+        $rule_name
     );
     $ok = false;
     if (!file_exists(AWD_WAF_LOG) || filesize(AWD_WAF_LOG) < AWD_WAF_MAX_LOG) {
@@ -134,11 +126,11 @@ function awd_record_hit($source, $field_name, $rule_name) {
 }
 
 function awd_inspect($source, $arr, $rules) {
-    foreach ($arr as $k => $v) {
+    foreach ($arr as $v) {
         $flat = is_array($v) ? json_encode($v) : (string)$v;
         foreach ($rules as $name => $pattern) {
             if (preg_match($pattern, $flat) === 1) {
-                awd_record_hit($source, (string)$k, $name);
+                awd_record_hit($source, $name);
                 break;
             }
         }
@@ -151,7 +143,7 @@ awd_inspect('COOKIE', $_COOKIE, $awd_rules);
 ```
 
 ### 3.3 版本化、观测优先的文件完整性监控（A02 / A03 / A04）
-本技能随附经过单元测试的 Python3 监控脚本 [scripts/awd_fimon.py](scripts/awd_fimon.py)，彻底杜绝“重启破坏旧基线”和“误撤合法上传/补丁”：
+在 `awd-playbook` 目录运行 [scripts/awd_fimon.py](scripts/awd_fimon.py)。使用 Python 3.9+，将受限状态目录与站点目录分开，两者不可互相包含。先检查目录权限和清单中的 `skipped` 项，再批准基线。每次扫描只执行一轮。
 
 ```bash
 # 1. 创建不可变基线版本 v1（排除合法写入目录，绝不覆盖已有历史版本）
@@ -175,6 +167,16 @@ python3 scripts/awd_fimon.py scan \
   --maintenance-lock "$AWD_TASK_DIR/state/.maintenance.lock"
 ```
 
+扫描必须使用建基线时的站点目录。`enforce` 必须用 `--immutable` 指定至少一个相对路径，扫描时的 `--exclude` 只追加排除项。默认检查状态目录下的 `.maintenance.lock`，也可指定锁路径。
+
+- 维护前先建锁并等待当前扫描结束。写入前会复查维护锁和现有文件内容，但复查与替换之间仍有时间差。发现锁后本轮不再执行新的隔离或恢复，之前的动作不会撤销。查看 `events` 确认实际操作。
+- 发现文件与目录互换时报告 `type_conflict` 并保留现场。恢复缺失文件时，Windows 用不覆盖已有目标的重命名，Linux 和 macOS 用同目录硬链接。若路径被重新创建或文件系统不支持相应操作，报告 `restore_deleted` 错误，请人工核对。
+- Linux 和 macOS 建基线时请用专属状态目录（`0700`），脚本不会更改已有目录的权限。新基线记录副本权限，审批与恢复时复核。仅权限变化时，查看 `permissions_changed` 中的 `expected_mode` 和 `actual_mode`。两种模式均只报告此差异，避免撤销人工收紧的权限。旧基线无权限记录，不能比较权限，恢复时沿用副本的普通权限位。
+- 在上述系统替换已有文件时，普通权限位取现场与备份的交集。替换会改变属主或属组时停止该项。缺失目录按 `0700` 重建，缺失文件由运行账户创建。特殊权限位、访问控制列表和扩展属性不自动还原。恢复后核对服务账户能否正常读取，Windows 另查目录及文件的访问控制列表。
+- 旧版基线的 `skipped` 若含 `read_error`，脚本拒绝批准。已批准的此类基线仅观察，报告 `baseline` 错误。先核对缺失项，再用可信副本另建版本并审核。
+
+退出码 `0` 表示完成，仍需查看 `events`。`1` 表示存在逐项错误，核对 `errors` 和已经执行的操作。`2` 表示参数或运行失败。运行中按 Ctrl+C 正常中断时返回 `130`。中断会清理本次未完成的暂存副本，已完成的动作仍有效。请先核对当前状态，不要在扫描失败时自动重建基线。
+
 ### 3.4 异常清理与服务重启影响评估（A08）
 严禁未核查影响就直接执行批量删除或强杀服务进程：
 1. **留存现场**：记录 `ps auxf`、异常文件路径、SHA-256 与修改时间至 `$AWD_TASK_DIR/logs/`。
@@ -186,8 +188,9 @@ python3 scripts/awd_fimon.py scan \
 # 抓包落盘至受限任务目录并分片限额（每 50MB 切分，最多保留 10 片）
 tcpdump -i any -C 50 -W 10 -w "$AWD_TASK_DIR/captures/awd_cap.pcap" port 80 or port 8080
 
-# 仅汇总方法与纯路径统计高频异常（不在控制台直接倾倒完整敏感凭据）
-tshark -r "$AWD_TASK_DIR/captures/awd_cap.pcap" -Y http.request -T fields -e ip.src -e http.request.method -e http.request.uri.path | sort | uniq -c | sort -rn | head -n 40
+# 复盘只汇总常见方法的次数，其他方法统一归类。不要随稿附原始流量。
+tshark -r "$AWD_TASK_DIR/captures/awd_cap.pcap" -Y http.request -T fields -e http.request.method |
+  awk '/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/ {n[$0]++; next} {n["OTHER"]++} END {for (m in n) print m, n[m]}'
 ```
 
 ---
