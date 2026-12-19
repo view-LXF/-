@@ -25,7 +25,7 @@ esac
 
 check_writeup_resources() {
   local rel
-  for rel in ctf-writeup/references/formats.md ctf-writeup/agents/openai.yaml; do
+  for rel in ctf-writeup/references/formats.md ctf-writeup/agents/openai.yaml ctf-writeup/scripts/check_publication.py; do
     if [ ! -f "$1/$rel" ] || [ ! -s "$1/$rel" ]; then
       echo "[ERROR] Missing or empty writeup resource: $rel" >&2
       return 1
@@ -36,11 +36,18 @@ check_writeup_resources() {
 # 校验源清单与目标越界符号链接
 check_writeup_resources "$REPO_ROOT"
 for s in "${SKILLS[@]}"; do
-  [ -f "$REPO_ROOT/$s/SKILL.md" ] || { echo "[ERROR] 缺少源技能入口: $s/SKILL.md" >&2; exit 2; }
+  if [ ! -f "$REPO_ROOT/$s/SKILL.md" ] || [ ! -s "$REPO_ROOT/$s/SKILL.md" ]; then
+    echo "[ERROR] Missing or empty skill entry: $s/SKILL.md" >&2
+    exit 2
+  fi
 done
 [ -f "$REPO_ROOT/ctf-toolkit/ctf_cli.py" ] || { echo "[ERROR] 缺少 ctf-toolkit/ctf_cli.py" >&2; exit 2; }
 
 for item in "${MANAGED[@]}"; do
+  if { [ -e "$TARGET_DIR/$item" ] || [ -L "$TARGET_DIR/$item" ]; } && [ ! -d "$TARGET_DIR/$item" ]; then
+    echo "[ERROR] Refusing to replace a non-directory: $TARGET_DIR/$item" >&2
+    exit 2
+  fi
   if [ -L "$TARGET_DIR/$item" ]; then
     link_real="$(cd -P "$(dirname "$TARGET_DIR/$item")" && python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$TARGET_DIR/$item")"
     case "$link_real/" in
@@ -89,6 +96,7 @@ done
 # I02 / I04: 在暂存目录执行全部技能入口 + 7 子命令帮助 + 无副作用跨 CWD 预检
 for s in "${SKILLS[@]}"; do
   [ -f "$STAGE_DIR/$s/SKILL.md" ]
+  [ -s "$STAGE_DIR/$s/SKILL.md" ]
 done
 check_writeup_resources "$STAGE_DIR"
 STAGE_CLI="$STAGE_DIR/ctf-toolkit/ctf_cli.py"

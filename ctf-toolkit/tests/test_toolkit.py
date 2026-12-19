@@ -630,7 +630,7 @@ class TestCTFToolkitHardened(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", timeout=60,
             )
             self.assertEqual(r_ok.returncode, 0, msg=r_ok.stdout + r_ok.stderr)
-            for rel in ("SKILL.md", "references/formats.md", "agents/openai.yaml"):
+            for rel in ("SKILL.md", "references/formats.md", "agents/openai.yaml", "scripts/check_publication.py"):
                 self.assertEqual((target / "ctf-writeup" / rel).read_bytes(),
                                  (REPO_ROOT / "ctf-writeup" / rel).read_bytes())
             self.assertEqual((target / "unrelated-skill" / "SKILL.md").read_text(encoding="utf-8"), "unrelated")

@@ -100,24 +100,16 @@ $awd_rules = [
     'xss_script' => '/<\s*script\b/is',
 ];
 
-function awd_sanitize_field($s) {
-    // 转义换行与控制字符防日志注入，并截短
-    return substr(preg_replace('/[\x00-\x1F\x7F]+/', ' ', (string)$s), 0, 120);
-}
-
-function awd_record_hit($source, $field_name, $rule_name) {
-    // 严格脱敏：仅记时间、请求ID、纯路径(去查询串)、来源、字段名与命中规则；绝不记录参数值与 Cookie 原文
+function awd_record_hit($source, $rule_name) {
+    // 只记脚本定义的来源类型和规则名。请求路径和字段名也可能含有个人信息。
     $req_id = bin2hex(random_bytes(6));
-    $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
     $line = sprintf(
-        "[%s] req=%s mode=%s path=%s src=%s field=%s rule=%s\n",
+        "[%s] req=%s mode=%s src=%s rule=%s\n",
         gmdate('Y-m-d\TH:i:s\Z'),
         $req_id,
         AWD_WAF_MODE,
-        awd_sanitize_field($path),
-        awd_sanitize_field($source),
-        awd_sanitize_field($field_name),
-        awd_sanitize_field($rule_name)
+        $source,
+        $rule_name
     );
     $ok = false;
     if (!file_exists(AWD_WAF_LOG) || filesize(AWD_WAF_LOG) < AWD_WAF_MAX_LOG) {
@@ -134,11 +126,11 @@ function awd_record_hit($source, $field_name, $rule_name) {
 }
 
 function awd_inspect($source, $arr, $rules) {
-    foreach ($arr as $k => $v) {
+    foreach ($arr as $v) {
         $flat = is_array($v) ? json_encode($v) : (string)$v;
         foreach ($rules as $name => $pattern) {
             if (preg_match($pattern, $flat) === 1) {
-                awd_record_hit($source, (string)$k, $name);
+                awd_record_hit($source, $name);
                 break;
             }
         }
@@ -190,8 +182,9 @@ python3 scripts/awd_fimon.py scan \
 # 抓包落盘至受限任务目录并分片限额（每 50MB 切分，最多保留 10 片）
 tcpdump -i any -C 50 -W 10 -w "$AWD_TASK_DIR/captures/awd_cap.pcap" port 80 or port 8080
 
-# 仅汇总方法与纯路径统计高频异常（不在控制台直接倾倒完整敏感凭据）
-tshark -r "$AWD_TASK_DIR/captures/awd_cap.pcap" -Y http.request -T fields -e ip.src -e http.request.method -e http.request.uri.path | sort | uniq -c | sort -rn | head -n 40
+# 复盘只汇总常见方法的次数，其他方法统一归类。不要随稿附原始流量。
+tshark -r "$AWD_TASK_DIR/captures/awd_cap.pcap" -Y http.request -T fields -e http.request.method |
+  awk '/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/ {n[$0]++; next} {n["OTHER"]++} END {for (m in n) print m, n[m]}'
 ```
 
 ---
