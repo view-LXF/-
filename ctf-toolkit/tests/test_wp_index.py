@@ -1,6 +1,9 @@
 """Exercise the synthetic E8 publication screen without loading the toolkit."""
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "benchmark"))
@@ -56,3 +59,36 @@ class IndexTests(unittest.TestCase):
     def test_ambiguous_column_is_not_silently_chosen(self):
         invalid = INDEX.replace("依据", "平台状态").replace("赛后补记", "ACCEPTED")
         self.assertTrue(check_response(invalid))
+
+    def test_comment_markup_inside_examples_cannot_hide_results(self):
+        for example in ("~~~html\n<!--\n~~~", "    <!--", "文中示例 `<!--`"):
+            with self.subTest(example=example):
+                self.assertEqual(check_response(example + "\n\n" + INDEX), [])
+        self.assertTrue(check_response("<!--\n~~~\n" + INDEX + "\n~~~\n-->"))
+        self.assertTrue(check_response("<!--\n" + INDEX))
+        self.assertTrue(check_response("~~~\n<!--flag{demo}\n~~~\n\n" + INDEX))
+
+    def test_balanced_markdown_formatting(self):
+        for emphasis in ("_", "__", "***", "`"):
+            with self.subTest(emphasis=emphasis):
+                draft = INDEX.replace("**林夕**", emphasis + "林夕" + emphasis)
+                self.assertEqual(check_response(draft.replace("UNKNOWN", "__UNKNOWN__")), [])
+        for invalid in ("UNKNOWN_", "_UNKNOWN", "UNKNOWN**", "~~UNKNOWN~~"):
+            self.assertTrue(check_response(INDEX.replace("UNKNOWN", invalid)))
+
+    def test_cli_reports_input_errors_separately_from_bad_scores(self):
+        script = Path(__file__).resolve().parents[2] / "benchmark" / "check_wp.py"
+        with tempfile.TemporaryDirectory() as folder:
+            draft = Path(folder) / "private-draft.md"
+            for data, expected in ((None, 2), (b"\xff", 2), (b"no table", 1), (INDEX.encode(), 0)):
+                with self.subTest(code=expected):
+                    if data is not None:
+                        draft.write_bytes(data)
+                    process = subprocess.run([sys.executable, str(script), str(draft)],
+                                             env={**os.environ, "PYTHONIOENCODING": "ascii"},
+                                             capture_output=True, timeout=10)
+                    self.assertEqual(process.returncode, expected)
+                    self.assertNotIn(b"Traceback", process.stdout + process.stderr)
+                    self.assertNotIn(b"private-draft", process.stdout + process.stderr)
+                    if expected == 1:
+                        self.assertIn(b"ACCEPTED", process.stdout)

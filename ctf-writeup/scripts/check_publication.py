@@ -20,7 +20,7 @@ RULES = {
     "private-key": r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
     "local-path": r"(?:[a-z]:[\\/](?:users|documents and settings)[\\/]|/(?:users|home)/|file://)",
     "private-link": (
-        r"https?://(?:[^/\s?#]+@|localhost\b|127\.|10\.|192\.168\.|169\.254\."
+        r"(?:https?:|(?<![\w:/]))//(?:[^/\s?#]+@|localhost\b|127\.|10\.|192\.168\.|169\.254\."
         r"|172\.(?:1[6-9]|2\d|3[01])\.|\[(?:::1\]|f[cd][\da-f]{2}:|fe[89ab][\da-f]:))"
     ),
     "contact": r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[a-z]{2,}\b",

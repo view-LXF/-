@@ -74,6 +74,19 @@ http://192.168.2.1/SYNTHETIC
         draft = "本页讲解密码管理。请查看[目录](#报告)和[公告](https://example.org/news)。举例说明 report.pdf"
         self.assertEqual(self.run_check(draft.encode("utf-8")).returncode, 0)
 
+    def test_scheme_relative_links_and_public_hosts(self):
+        draft = """[内部资料](//192.168.1.2/SYNTHETIC)
+[团队记录]: //localhost:8888/SYNTHETIC
+<a href="//[fd00::1]/SYNTHETIC">内部</a>
+[公告](//example.org/news)
+"""
+        result = self.run_check(draft.encode("utf-8"))
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn(b"SYNTHETIC", result.stdout + result.stderr)
+        for number in range(1, 4):
+            self.assertIn(f"line {number}: private-link".encode(), result.stdout)
+        self.assertNotIn(b"line 4:", result.stdout)
+
     def test_long_line_does_not_hide_attachment(self):
         result = self.run_check(b"![figure](data:image/png;base64," + b"A" * 140000 + b")")
         self.assertEqual(result.returncode, 1)
