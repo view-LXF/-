@@ -8,7 +8,7 @@ description: >-
 license: MIT
 metadata:
   suite_version: "5.0"
-  skill_version: "3.0"
+  skill_version: "3.1"
 ---
 
 # AWD Playbook（授权攻防赛 · 安全可恢复加固与复盘版 v5.0）
@@ -151,7 +151,7 @@ awd_inspect('COOKIE', $_COOKIE, $awd_rules);
 ```
 
 ### 3.3 版本化、观测优先的文件完整性监控（A02 / A03 / A04）
-本技能随附经过单元测试的 Python3 监控脚本 [scripts/awd_fimon.py](scripts/awd_fimon.py)，彻底杜绝“重启破坏旧基线”和“误撤合法上传/补丁”：
+在 `awd-playbook` 目录运行 [scripts/awd_fimon.py](scripts/awd_fimon.py)。使用 Python 3.9+，将受限状态目录与站点目录分开，两者不可互相包含。先检查目录权限和清单中的 `skipped` 项，再批准基线。每次扫描只执行一轮。
 
 ```bash
 # 1. 创建不可变基线版本 v1（排除合法写入目录，绝不覆盖已有历史版本）
@@ -174,6 +174,10 @@ python3 scripts/awd_fimon.py scan \
   --version v1 --mode enforce --immutable app config \
   --maintenance-lock "$AWD_TASK_DIR/state/.maintenance.lock"
 ```
+
+扫描必须使用建基线时的站点目录。`enforce` 必须用 `--immutable` 指定至少一个相对路径，扫描时的 `--exclude` 只追加排除项。默认检查状态目录下的 `.maintenance.lock`，也可指定锁路径。维护前先建锁并等当前扫描结束，避免与文件替换并发。
+
+退出码 `0` 表示完成，仍需查看 `events`。`1` 表示存在逐项错误，核对 `errors` 和已经执行的操作。`2` 表示参数或运行失败。不要在扫描失败时自动重建基线。
 
 ### 3.4 异常清理与服务重启影响评估（A08）
 严禁未核查影响就直接执行批量删除或强杀服务进程：

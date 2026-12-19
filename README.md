@@ -14,8 +14,8 @@
 | 目录 | 角色 | 入口行数 | 专题篇数 | 核心内容 |
 | :--- | :--- | :---: | :---: | :--- |
 | `ctf-playbook/` | **总控大脑** | 111 | — | 目标优先分诊、任务隔离状态、独立约束验算、去预设交付模板、老工具/GUI 现代替代对照 |
-| [`ctf-writeup/`](ctf-writeup/SKILL.md) | **比赛 WP 写作** | 38 | — | 从记录撰写单题题解、整场复盘与主办方交稿，区分赛中进展、赛后补解和平台反馈，检查公开版脱敏 |
-| `awd-playbook/` | **授权 AWD 加固** | 208 | — | 三段式边界（审阅/方案/实施）、版本化观测优先监控 `scripts/awd_fimon.py`、脱敏观察优先 PHP 过滤、全栈加固 |
+| [`ctf-writeup/`](ctf-writeup/SKILL.md) | **比赛 WP 写作** | 42 | — | 从记录撰写单题题解、整场复盘与主办方交稿，分栏核对署名、赛中进展、赛后补解和平台反馈，检查公开版脱敏 |
+| [`awd-playbook/`](awd-playbook/SKILL.md) | **授权 AWD 加固** | 212 | — | 文件监控默认只读，`enforce` 必须指定 `--immutable` 相对路径，扫描时 `--exclude` 追加到基线排除项。另含脱敏观察优先 PHP 过滤与全栈加固 |
 | `ctf-web/` | **Web 专项** | 45 | 25 | 离线源码与授权在线分界，含 `domestic-frameworks.md` 国内框架审计与 `business-logic-and-state.md` 复杂业务逻辑状态机审计 |
 | `ctf-crypto/` | **Crypto 专项** | 43 | 20 | 编码与数学分流、强制独立验算，含国密 `domestic-sm.md` |
 | `ctf-reverse/` | **Reverse 专项** | 42 | 23 | 只读静态与隔离运行分界、分页线索，含反编译/Unicorn/MCP 与 `large-native-binaries.md` 大型多模块原生分析 |

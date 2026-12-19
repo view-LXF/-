@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AWD Web 目录版本化文件完整性监控工具（v5.0，满足 A02 / A03 / A04 / A05 全部安全要求）：
+"""AWD Web 目录版本化文件完整性监控工具（v5.0）：
 - A02: 分离 init-baseline / approve-baseline / scan，按不可变版本保存基线与清单，重启绝不销毁旧基线或信任当前目录；
 - A03: 默认 --mode observe（纯只读观察，零写入），仅显式 --mode enforce 时才对已批准不可变路径执行恢复，自动排除正常写入目录与维护锁；
 - A04: 隔离命名包含时间戳+唯一ID+摘要+编码相对路径防重名，逐项捕获异常不中断扫描，严格拦截目录外符号链接。
@@ -10,11 +10,13 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 
 def sha256_file(path: Path) -> str:
@@ -37,6 +39,87 @@ def is_within_root(target: Path, root: Path) -> bool:
         return False
 
 
+def _version_dir(state_dir: Path, version: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", version) or version.endswith("."):
+        raise ValueError(f"非法基线版本号: {version!r}")
+    return state_dir / "baselines" / version
+
+
+def _web_directory(web_root: Path, state_dir: Path) -> Path:
+    root = web_root.resolve(strict=True)
+    if not root.is_dir():
+        raise NotADirectoryError(root)
+    state = state_dir.resolve()
+    if state.is_relative_to(root) or root.is_relative_to(state):
+        raise ValueError("站点目录与状态目录必须分开，不能相互包含")
+    return root
+
+
+def _relative_path(value: str) -> str:
+    if not value.strip() or "\\" in value or ":" in value or any(
+        part in ("", ".", "..") for part in value.split("/")
+    ):
+        raise ValueError(f"需要非空的相对路径: {value!r}")
+    return value
+
+
+def _prefixes(values: List[str]) -> List[str]:
+    return [_relative_path(p.replace("\\", "/").rstrip("/")) for p in values]
+
+
+def _matches(rel: str, prefixes: List[str]) -> bool:
+    return any(Path(rel).is_relative_to(prefix) for prefix in prefixes)
+
+
+def _linked(path: Path) -> bool:
+    """Also skip Windows junctions on Python versions before Path.is_junction."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _plain_path(root: Path, rel: str) -> Path:
+    target = root
+    for part in _relative_path(rel).split("/"):
+        target = target / part
+        if _linked(target):
+            raise ValueError(f"路径包含链接或重解析点: {rel}")
+    return target
+
+
+def _load_manifest(state_dir: Path, version: str) -> Dict[str, Any]:
+    _version_dir(state_dir, version)
+    path = _plain_path(state_dir, f"baselines/{version}/manifest.json")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if manifest["version"] != version or manifest["file_count"] != len(manifest["files"]):
+        raise ValueError("基线版本或文件数量与清单不一致")
+    for rel in manifest["files"]:
+        _relative_path(rel)
+    return manifest
+
+
+def _restore(files: Path, web: Path, rel: str, expected: str) -> None:
+    source = _plain_path(files, rel)
+    dst = _plain_path(web, rel)
+    if not source.is_file() or not is_within_root(source, files):
+        raise ValueError("基线副本不可用")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    # Verify the exact bytes being installed. Avoid truncating a live file on copy failure.
+    with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as tmp:
+        staged = Path(tmp.name)
+    try:
+        shutil.copy2(source, staged)
+        if sha256_file(staged) != expected:
+            raise ValueError("基线副本完整性不符，中止恢复")
+        os.replace(staged, dst)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def _safe_rel_token(rel: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", rel.replace("\\", "/"))[:80]
 
@@ -51,15 +134,14 @@ def _ensure_private_dir(path: Path) -> None:
 
 def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixes: List[str]) -> Dict[str, Any]:
     """创建新版本基线（放入暂存后原子切换），若版本已存在则拒绝覆盖旧基线（A02）。"""
-    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", version):
-        raise ValueError(f"非法基线版本号: {version!r}")
-    real_web = web_root.resolve(strict=True)
-    baselines_root = state_dir / "baselines"
+    real_web = _web_directory(web_root, state_dir)
+    ver_dir = _version_dir(state_dir, version)
+    norm_excludes = _prefixes(exclude_prefixes)
+    baselines_root = _plain_path(state_dir, "baselines")
     _ensure_private_dir(state_dir)
     _ensure_private_dir(baselines_root)
 
-    ver_dir = baselines_root / version
-    if ver_dir.exists():
+    if _linked(ver_dir) or ver_dir.exists():
         raise FileExistsError(f"基线版本 {version} 已存在，禁止覆盖历史基线，请使用新版本号")
 
     stage_dir = baselines_root / f".stage_{version}_{uuid.uuid4().hex[:8]}"
@@ -68,10 +150,12 @@ def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixe
 
     manifest_files: Dict[str, str] = {}
     skipped: List[Dict[str, str]] = []
-    norm_excludes = [p.strip("/\\").replace("\\", "/") for p in exclude_prefixes if p.strip()]
+
+    def fail_walk(exc: OSError) -> None:
+        raise exc
 
     try:
-        for cur_root, dirnames, filenames in os.walk(real_web, followlinks=False):
+        for cur_root, dirnames, filenames in os.walk(real_web, followlinks=False, onerror=fail_walk):
             cur_path = Path(cur_root)
             rel_dir = "" if cur_path == real_web else cur_path.relative_to(real_web).as_posix()
             # 过滤排除目录及符号链接目录
@@ -79,7 +163,7 @@ def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixe
             for d in dirnames:
                 dp = cur_path / d
                 rel_d = f"{rel_dir}/{d}" if rel_dir else d
-                if dp.is_symlink() or any(rel_d == ex or rel_d.startswith(ex + "/") for ex in norm_excludes):
+                if _matches(rel_d, norm_excludes) or _linked(dp):
                     skipped.append({"path": rel_d, "reason": "excluded_or_symlink_dir"})
                     continue
                 kept_dirs.append(d)
@@ -88,20 +172,16 @@ def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixe
             for fname in filenames:
                 fp = cur_path / fname
                 rel_f = f"{rel_dir}/{fname}" if rel_dir else fname
-                if any(rel_f == ex or rel_f.startswith(ex + "/") for ex in norm_excludes):
+                if _matches(rel_f, norm_excludes):
                     skipped.append({"path": rel_f, "reason": "excluded"})
                     continue
-                if fp.is_symlink() or not is_within_root(fp, real_web):
+                if _linked(fp) or not fp.is_file() or not is_within_root(fp, real_web):
                     skipped.append({"path": rel_f, "reason": "symlink_or_outside_root"})
                     continue
-                try:
-                    digest = sha256_file(fp)
-                    dst = files_copy / rel_f
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(fp, dst)
-                    manifest_files[rel_f] = digest
-                except OSError as exc:
-                    skipped.append({"path": rel_f, "reason": f"read_error:{exc}"})
+                dst = files_copy / _relative_path(rel_f)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(fp, dst)
+                manifest_files[rel_f] = sha256_file(dst)
 
         manifest = {
             "version": version,
@@ -124,19 +204,22 @@ def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixe
 
 def approve_baseline(state_dir: Path, version: str) -> Dict[str, Any]:
     """显式审核并批准指定版本基线，校验副本摘要完整一致后写入批准标记（A02）。"""
-    ver_dir = state_dir / "baselines" / version
+    manifest = _load_manifest(state_dir, version)
+    ver_dir = _version_dir(state_dir, version)
     mpath = ver_dir / "manifest.json"
-    if not mpath.exists():
-        raise FileNotFoundError(f"基线版本不存在: {version}")
-    manifest = json.loads(mpath.read_text(encoding="utf-8"))
-    files_dir = ver_dir / "files"
+    files_dir = _plain_path(ver_dir, "files")
     for rel, expected_sha in manifest["files"].items():
-        fp = files_dir / rel
-        if not fp.exists() or sha256_file(fp) != expected_sha:
+        fp = _plain_path(files_dir, rel)
+        if not fp.is_file() or sha256_file(fp) != expected_sha:
             raise RuntimeError(f"基线副本完整性校验失败，拒绝批准: {rel}")
     manifest["approved"] = True
     manifest["approved_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    mpath.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = mpath.with_name(f".approve_{uuid.uuid4().hex}")
+    try:
+        tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, mpath)
+    finally:
+        tmp.unlink(missing_ok=True)
     return manifest
 
 
@@ -150,52 +233,61 @@ def scan_once(
     maintenance_lock: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """执行单轮完整性核查：默认 observe 纯只读；仅已批准基线且显式 enforce 时按范围恢复。"""
-    ver_dir = state_dir / "baselines" / version
-    mpath = ver_dir / "manifest.json"
-    if not mpath.exists():
-        raise FileNotFoundError(f"找不到指定基线版本 {version}（绝不自动从当前目录重建基线）")
-    manifest = json.loads(mpath.read_text(encoding="utf-8"))
-    if not manifest.get("approved"):
+    if mode not in ("observe", "enforce"):
+        raise ValueError(f"未知扫描模式: {mode}")
+    norm_immut = _prefixes(immutable_prefixes or [])
+    if mode == "enforce" and not norm_immut:
+        raise ValueError("enforce 必须通过 --immutable 明确指定受管文件或目录")
+    real_web = _web_directory(web_root, state_dir)
+    manifest = _load_manifest(state_dir, version)
+    if Path(manifest["web_root"]) != real_web:
+        raise ValueError("站点目录与基线记录不一致，请核对 --web-root")
+    if manifest.get("approved") is not True:
         raise PermissionError(f"基线版本 {version} 尚未批准，拒绝启用监控（请先核对并执行 approve-baseline）")
 
-    real_web = web_root.resolve(strict=True)
-    files_backup = ver_dir / "files"
+    files_backup = _plain_path(_version_dir(state_dir, version), "files")
     baseline_files: Dict[str, str] = manifest["files"]
-    norm_excludes = [p.strip("/\\").replace("\\", "/") for p in (exclude_prefixes or manifest.get("excluded_prefixes", [])) if p.strip()]
-    norm_immut = [p.strip("/\\").replace("\\", "/") for p in (immutable_prefixes or []) if p.strip()]
+    norm_excludes = _prefixes(manifest.get("excluded_prefixes", []) + (exclude_prefixes or []))
 
-    in_maintenance = bool(maintenance_lock and maintenance_lock.exists())
+    lock = maintenance_lock or state_dir / ".maintenance.lock"
+    in_maintenance = lock.exists() or _linked(lock)
     effective_mode = "observe" if (mode != "enforce" or in_maintenance) else "enforce"
 
     def _is_excluded(rel: str) -> bool:
-        return any(rel == ex or rel.startswith(ex + "/") for ex in norm_excludes)
+        return _matches(rel, norm_excludes)
 
     def _is_enforceable(rel: str) -> bool:
-        if _is_excluded(rel):
-            return False
-        if not norm_immut:
-            return True
-        return any(rel == im or rel.startswith(im + "/") for im in norm_immut)
+        return not _is_excluded(rel) and _matches(rel, norm_immut)
 
     events: List[Dict[str, Any]] = []
     errors: List[Dict[str, Any]] = []
     current_files = set()
-    quarantine_dir = state_dir / "quarantine"
-    if effective_mode == "enforce":
-        _ensure_private_dir(quarantine_dir)
+    skipped_dirs = set()
+
+    def walk_error(exc: OSError) -> None:
+        path = Path(exc.filename or real_web)
+        skipped_dirs.add(path)
+        errors.append({"path": str(path), "stage": "walk", "error": str(exc)})
 
     # 1. 遍历当前目录（逐项异常隔离，拦截目录外符号链接）
-    for cur_root, dirnames, filenames in os.walk(real_web, followlinks=False):
+    for cur_root, dirnames, filenames in os.walk(real_web, followlinks=False, onerror=walk_error):
         cur_path = Path(cur_root)
         rel_dir = "" if cur_path == real_web else cur_path.relative_to(real_web).as_posix()
         kept_dirs = []
         for d in dirnames:
             dp = cur_path / d
             rel_d = f"{rel_dir}/{d}" if rel_dir else d
-            if dp.is_symlink():
-                events.append({"kind": "symlink_skipped", "path": rel_d, "action": "observed_only"})
-                continue
             if _is_excluded(rel_d):
+                continue
+            try:
+                linked = _linked(dp)
+            except OSError as exc:
+                skipped_dirs.add(dp)
+                errors.append({"path": rel_d, "stage": "stat", "error": str(exc)})
+                continue
+            if linked:
+                skipped_dirs.add(dp)
+                events.append({"kind": "symlink_skipped", "path": rel_d, "action": "observed_only"})
                 continue
             kept_dirs.append(d)
         dirnames[:] = kept_dirs
@@ -205,11 +297,11 @@ def scan_once(
             rel_f = f"{rel_dir}/{fname}" if rel_dir else fname
             if _is_excluded(rel_f):
                 continue
-            if fp.is_symlink() or not is_within_root(fp, real_web):
-                events.append({"kind": "symlink_or_escape_blocked", "path": rel_f, "action": "blocked_no_follow"})
-                continue
             current_files.add(rel_f)
             try:
+                if _linked(fp) or not fp.is_file() or not is_within_root(fp, real_web):
+                    events.append({"kind": "symlink_or_escape_blocked", "path": rel_f, "action": "blocked_no_follow"})
+                    continue
                 cur_sha = sha256_file(fp)
             except OSError as exc:
                 errors.append({"path": rel_f, "stage": "hash", "error": str(exc)})
@@ -219,24 +311,23 @@ def scan_once(
                 ev: Dict[str, Any] = {"kind": "new_file", "path": rel_f, "sha256": cur_sha, "action": "observed"}
                 if effective_mode == "enforce" and _is_enforceable(rel_f):
                     q_name = f"{int(time.time())}_{uuid.uuid4().hex[:8]}_{cur_sha[:8]}_{_safe_rel_token(rel_f)}"
-                    q_dst = quarantine_dir / q_name
                     try:
+                        quarantine_dir = _plain_path(state_dir, "quarantine")
+                        _ensure_private_dir(quarantine_dir)
+                        q_dst = quarantine_dir / q_name
                         shutil.move(str(fp), str(q_dst))
                         ev["action"] = "quarantined"
                         ev["quarantine_path"] = str(q_dst)
-                    except OSError as exc:
+                    except (OSError, ValueError) as exc:
                         errors.append({"path": rel_f, "stage": "quarantine", "error": str(exc)})
                 events.append(ev)
             elif cur_sha != baseline_files[rel_f]:
                 ev = {"kind": "modified", "path": rel_f, "expected_sha256": baseline_files[rel_f], "actual_sha256": cur_sha, "action": "observed"}
                 if effective_mode == "enforce" and _is_enforceable(rel_f):
-                    src_bak = files_backup / rel_f
                     try:
-                        if not is_within_root(src_bak, files_backup) or sha256_file(src_bak) != baseline_files[rel_f]:
-                            raise RuntimeError("基线副本完整性不符，中止恢复")
-                        shutil.copy2(src_bak, fp)
+                        _restore(files_backup, real_web, rel_f, baseline_files[rel_f])
                         ev["action"] = "restored"
-                    except Exception as exc:
+                    except (OSError, ValueError) as exc:
                         errors.append({"path": rel_f, "stage": "restore_modified", "error": str(exc)})
                 events.append(ev)
 
@@ -244,22 +335,19 @@ def scan_once(
     for rel_f, expected_sha in baseline_files.items():
         if _is_excluded(rel_f) or rel_f in current_files:
             continue
+        if skipped_dirs.intersection((real_web / rel_f).parents):
+            continue
         ev = {"kind": "deleted", "path": rel_f, "expected_sha256": expected_sha, "action": "observed"}
         if effective_mode == "enforce" and _is_enforceable(rel_f):
-            src_bak = files_backup / rel_f
-            dst = real_web / rel_f
             try:
-                if not is_within_root(src_bak, files_backup) or sha256_file(src_bak) != expected_sha:
-                    raise RuntimeError("基线副本完整性不符，中止恢复")
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_bak, dst)
+                _restore(files_backup, real_web, rel_f, expected_sha)
                 ev["action"] = "restored"
-            except Exception as exc:
+            except (OSError, ValueError) as exc:
                 errors.append({"path": rel_f, "stage": "restore_deleted", "error": str(exc)})
         events.append(ev)
 
     return {
-        "ok": True,
+        "ok": not errors,
         "baseline_version": version,
         "requested_mode": mode,
         "effective_mode": effective_mode,
@@ -285,14 +373,14 @@ def main() -> int:
     p_app.add_argument("--state-dir", type=Path, required=True)
     p_app.add_argument("--version", required=True)
 
-    p_scan = sub.add_parser("scan", help="基于已批准基线执行单轮（或循环）核查")
+    p_scan = sub.add_parser("scan", help="基于已批准基线执行单轮核查")
     p_scan.add_argument("--web-root", type=Path, required=True)
     p_scan.add_argument("--state-dir", type=Path, required=True)
     p_scan.add_argument("--version", required=True)
     p_scan.add_argument("--mode", choices=["observe", "enforce"], default="observe")
-    p_scan.add_argument("--immutable", nargs="*", default=[], help="enforce 模式下限定仅对这些受管不可变前缀生效")
-    p_scan.add_argument("--exclude", nargs="*", default=None)
-    p_scan.add_argument("--maintenance-lock", type=Path, default=None)
+    p_scan.add_argument("--immutable", nargs="+", default=[], help="enforce 必填，仅处理列出的相对路径")
+    p_scan.add_argument("--exclude", nargs="*", default=None, help="在基线之外追加排除项")
+    p_scan.add_argument("--maintenance-lock", type=Path, help="默认使用状态目录中的 .maintenance.lock")
 
     args = parser.parse_args()
     try:
@@ -311,7 +399,7 @@ def main() -> int:
                 maintenance_lock=args.maintenance_lock,
             )
         print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0
+        return 0 if res.get("ok", True) else 1
     except Exception as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2), file=sys.stderr)
         return 2
