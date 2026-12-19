@@ -1,5 +1,6 @@
 """Regression tests for the single-pass defensive file monitor."""
 import json
+import io
 import os
 import stat
 from pathlib import Path
@@ -233,6 +234,115 @@ class MonitorTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 monitor.init_baseline(self.site, self.state, "v2", [])
         self.assertEqual([p.name for p in (self.state / "baselines").iterdir()], ["v1"])
+
+    def test_cancelled_snapshot_removes_only_its_own_stage(self):
+        root = self.state / "baselines"
+        other = root / ".stage_other_run"
+        other.mkdir()
+        (other / "note").write_bytes(b"keep")
+        original = monitor.shutil.copy2
+
+        def interrupt_after_copy(source, destination):
+            original(source, destination)
+            destination.chmod(stat.S_IREAD)
+            raise KeyboardInterrupt
+
+        with patch.object(monitor.shutil, "copy2", interrupt_after_copy):
+            with self.assertRaises(KeyboardInterrupt):
+                monitor.init_baseline(self.site, self.state, "v2", [])
+        self.assertEqual(set(root.iterdir()), {root / "v1", other})
+        self.assertEqual((other / "note").read_bytes(), b"keep")
+        self.assertEqual(monitor.scan_once(self.site, self.state, "v1")["events"], [])
+
+    def test_interrupt_reports_cancellation_without_traceback(self):
+        args = ["awd_fimon.py", "init-baseline", "--web-root", str(self.site),
+                "--state-dir", str(self.state), "--version", "v2"]
+        with patch.object(sys, "argv", args), patch.object(sys, "stderr", io.StringIO()) as err, \
+                patch.object(monitor.shutil, "copy2", side_effect=KeyboardInterrupt):
+            try:
+                status = monitor.main()
+            except KeyboardInterrupt:
+                self.fail("CLI did not report cancellation")
+        self.assertEqual(status, 130)
+        self.assertTrue(json.loads(err.getvalue())["cancelled"])
+        self.assertFalse((self.state / "baselines/v2").exists())
+
+    def test_cli_output_is_readable_after_a_successful_write_in_legacy_locales(self):
+        note = self.page.with_name("复盘-🌱.txt")
+        note.write_bytes(b"example")
+        for encoding in ("gbk", "ascii", "utf-8"):
+            with self.subTest(encoding=encoding):
+                version = f"test-{encoding}"
+                args = [sys.executable, str(SCRIPTS / "awd_fimon.py"), "init-baseline",
+                        "--web-root", str(self.site), "--state-dir", str(self.state), "--version", version]
+                env = {**os.environ, "PYTHONIOENCODING": encoding}
+                result = subprocess.run(args, capture_output=True, env=env, timeout=10)
+                manifest = self.state / "baselines" / version / "manifest.json"
+                self.assertTrue(manifest.is_file())
+                self.assertEqual(result.returncode, 0, result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload, json.loads(manifest.read_text(encoding="utf-8")))
+                self.assertIn("app/" + note.name, payload["files"])
+                failed = subprocess.run(args, capture_output=True, env=env, timeout=10)
+                self.assertEqual(failed.returncode, 2)
+                self.assertFalse(json.loads(failed.stderr)["ok"])
+
+    def test_failed_restore_rolls_back_only_new_empty_parents(self):
+        nested = self.page.parent / "section" / "notes" / "item.txt"
+        nested.parent.mkdir(parents=True)
+        nested.write_bytes(b"saved")
+        monitor.init_baseline(self.site, self.state, "v2", [])
+        monitor.approve_baseline(self.state, "v2")
+        nested.unlink()
+        nested.parent.rmdir()
+        nested.parent.parent.rmdir()
+        backup = self.state / "baselines/v2/files/app/section/notes/item.txt"
+        backup.write_bytes(b"damaged")
+        result = monitor.scan_once(self.site, self.state, "v2", "enforce", ["app"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["errors"][0]["stage"], "restore_deleted")
+        self.assertEqual(list(self.page.parent.iterdir()), [self.page])
+
+    def test_lock_during_missing_tree_restore_leaves_no_new_directories(self):
+        self.page.unlink()
+        self.page.parent.rmdir()
+        result = self.during_restore((self.state / ".maintenance.lock").touch)
+        self.assertTrue(result["in_maintenance_window"])
+        self.assertEqual(list(self.site.iterdir()), [])
+
+    def test_cleanup_keeps_a_concurrent_writers_file(self):
+        self.page.unlink()
+        self.page.parent.rmdir()
+        sibling = self.page.parent / "live.txt"
+
+        def other_writer():
+            sibling.write_bytes(b"in progress")
+            (self.state / ".maintenance.lock").touch()
+
+        result = self.during_restore(other_writer)
+        self.assertTrue(result["in_maintenance_window"])
+        self.assertEqual(list(self.page.parent.iterdir()), [sibling])
+        self.assertEqual(sibling.read_bytes(), b"in progress")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_permission_only_change_is_reported_without_writing(self):
+        self.page.chmod(0o600)
+        monitor.init_baseline(self.site, self.state, "v2", [])
+        monitor.approve_baseline(self.state, "v2")
+        self.page.chmod(0o640)
+        for mode in ("observe", "enforce"):
+            with self.subTest(mode=mode):
+                report = monitor.scan_once(self.site, self.state, "v2", mode, ["app"])
+                self.assertTrue(report["ok"])
+                self.assertEqual(report["events_count"], 1)
+                event = report["events"][0]
+                self.assertEqual(event["kind"], "permissions_changed")
+                self.assertEqual(event["path"], "app/page.txt")
+                self.assertEqual((event["expected_mode"], event["actual_mode"]), ("0600", "0640"))
+                self.assertEqual(event["action"], "observed")
+                self.assertEqual(stat.S_IMODE(self.page.stat().st_mode), 0o640)
+        self.page.chmod(0o600)
+        self.assertEqual(monitor.scan_once(self.site, self.state, "v2")["events"], [])
 
     @unittest.skipUnless(os.name == "posix", "POSIX permissions")
     def test_restore_does_not_widen_existing_permissions(self):

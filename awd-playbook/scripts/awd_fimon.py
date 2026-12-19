@@ -5,6 +5,7 @@
 - A04: 隔离命名包含时间戳+唯一ID+摘要+编码相对路径防重名，逐项捕获异常不中断扫描，严格拦截目录外符号链接。
 """
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -15,8 +16,9 @@ import sys
 import tempfile
 import time
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, TextIO
 
 
 def sha256_file(path: Path) -> str:
@@ -121,6 +123,43 @@ def _require_unchanged(web: Path, rel: str, observed: str) -> None:
         raise ValueError("文件在扫描后已变化，已保留现场，请重新核对")
 
 
+def _remove_empty_parent(path: Path, created: os.stat_result) -> None:
+    """Roll back our own mkdir only. A concurrent writer may now own the path."""
+    try:
+        if os.path.samestat(created, path.lstat()):
+            path.rmdir()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            raise
+
+
+def _prepare_parents(web: Path, dst: Path, rollback: ExitStack) -> None:
+    # Path.mkdir(parents=True) would apply the default mode to intermediate folders.
+    for parent in reversed(dst.relative_to(web).parents):
+        if not parent.parts:
+            continue
+        directory = web / parent
+        try:
+            directory.mkdir(mode=0o700)
+        except FileExistsError:
+            if _linked(directory) or not directory.is_dir():
+                raise
+        else:
+            rollback.callback(_remove_empty_parent, directory, directory.lstat())
+
+
+def _discard_staged(staged: Path) -> None:
+    try:
+        staged.unlink(missing_ok=True)
+    except PermissionError:
+        if os.name != "nt" or _linked(staged):
+            raise
+        staged.chmod(stat.S_IWRITE)
+        staged.unlink()
+
+
 def _restore(files: Path, web: Path, rel: str, expected: str, observed: Optional[str],
              can_write: Callable[[], bool], expected_mode: Optional[int]) -> bool:
     source = _plain_path(files, rel)
@@ -131,14 +170,12 @@ def _restore(files: Path, web: Path, rel: str, expected: str, observed: Optional
     mode = stat.S_IMODE(info.st_mode)
     if expected_mode is not None and mode != expected_mode:
         raise ValueError("基线副本权限发生变化，中止恢复")
-    # Path.mkdir(parents=True) uses the default mode for intermediate directories.
-    for parent in reversed(dst.relative_to(web).parents):
-        if parent.parts:
-            (web / parent).mkdir(mode=0o700, exist_ok=True)
-    # Verify the exact bytes being installed. Avoid truncating a live file on copy failure.
-    with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as tmp:
-        staged = Path(tmp.name)
-    try:
+    # Always remove the staging file first. Keep new directories only on success.
+    with ExitStack() as rollback, ExitStack() as cleanup:
+        _prepare_parents(web, dst, rollback)
+        with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as tmp:
+            staged = Path(tmp.name)
+            cleanup.callback(_discard_staged, staged)
         # Apply permissions only after verification. In particular, a read-only
         # Windows backup must not leave an undeletable temporary file on failure.
         shutil.copyfile(source, staged)
@@ -165,15 +202,8 @@ def _restore(files: Path, web: Path, rel: str, expected: str, observed: Optional
                 os.link(staged, dst)
         else:
             os.replace(staged, dst)
+        rollback.pop_all()
         return True
-    finally:
-        try:
-            staged.unlink(missing_ok=True)
-        except PermissionError:
-            if os.name != "nt" or _linked(staged):
-                raise
-            staged.chmod(stat.S_IWRITE)
-            staged.unlink()
 
 
 def _safe_rel_token(rel: str) -> str:
@@ -198,10 +228,6 @@ def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixe
     if _linked(ver_dir) or ver_dir.exists():
         raise FileExistsError(f"基线版本 {version} 已存在，禁止覆盖历史基线，请使用新版本号")
 
-    stage_dir = baselines_root / f".stage_{version}_{uuid.uuid4().hex[:8]}"
-    files_copy = stage_dir / "files"
-    files_copy.mkdir(parents=True, exist_ok=True)
-
     manifest_files: Dict[str, str] = {}
     posix_modes: Dict[str, int] = {}
     skipped: List[Dict[str, str]] = []
@@ -209,7 +235,12 @@ def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixe
     def fail_walk(exc: OSError) -> None:
         raise exc
 
-    try:
+    # Keep the target of os.replace inside a uniquely owned temporary directory.
+    # The context also cleans up read-only copies on cancellation (Ctrl+C).
+    with tempfile.TemporaryDirectory(prefix=f".stage_{version}_", dir=baselines_root) as work:
+        stage_dir = Path(work) / "snapshot"
+        files_copy = stage_dir / "files"
+        files_copy.mkdir(parents=True)
         for cur_root, dirnames, filenames in os.walk(real_web, followlinks=False, onerror=fail_walk):
             cur_path = Path(cur_root)
             rel_dir = "" if cur_path == real_web else cur_path.relative_to(real_web).as_posix()
@@ -256,9 +287,6 @@ def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixe
         (stage_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(str(stage_dir), str(ver_dir))
         return manifest
-    except Exception:
-        shutil.rmtree(stage_dir, ignore_errors=True)
-        raise
 
 
 def approve_baseline(state_dir: Path, version: str) -> Dict[str, Any]:
@@ -392,6 +420,8 @@ def scan_once(
                     type_conflict(rel_f)
                     continue
                 cur_sha = sha256_file(fp)
+                expected_mode = modes.get(baseline_name)
+                actual_mode = stat.S_IMODE(fp.stat().st_mode) if expected_mode is not None else None
             except OSError as exc:
                 errors.append({"path": rel_f, "stage": "hash", "error": str(exc)})
                 continue
@@ -415,14 +445,19 @@ def scan_once(
             elif cur_sha != baseline_files[baseline_name]:
                 expected = baseline_files[baseline_name]
                 ev = {"kind": "modified", "path": rel_f, "expected_sha256": expected, "actual_sha256": cur_sha, "action": "observed"}
+                if expected_mode != actual_mode:
+                    ev.update(expected_mode=f"{expected_mode:04o}", actual_mode=f"{actual_mode:04o}")
                 if _is_enforceable(rel_f):
                     try:
-                        if _restore(files_backup, real_web, rel_f, expected, cur_sha, _can_write,
-                                    modes.get(baseline_name)):
+                        if _restore(files_backup, real_web, rel_f, expected, cur_sha, _can_write, expected_mode):
                             ev["action"] = "restored"
                     except (OSError, ValueError) as exc:
                         errors.append({"path": rel_f, "stage": "restore_modified", "error": str(exc)})
                 events.append(ev)
+            elif expected_mode != actual_mode:
+                # Permissions may have been deliberately tightened since approval.
+                events.append({"kind": "permissions_changed", "path": rel_f, "action": "observed",
+                               "expected_mode": f"{expected_mode:04o}", "actual_mode": f"{actual_mode:04o}"})
 
     # 2. 检测基线中缺失的文件
     for rel_f, expected_sha in baseline_files.items():
@@ -451,6 +486,13 @@ def scan_once(
         "events": events,
         "errors": errors,
     }
+
+
+def _report(payload: Dict[str, Any], stream: TextIO) -> None:
+    # Escape non-ASCII only for legacy streams. A completed operation must not be
+    # reported as failed just because the terminal cannot represent a file name.
+    escape = (stream.encoding or "").lower() not in ("utf-8", "utf8")
+    print(json.dumps(payload, ensure_ascii=escape, indent=2), file=stream)
 
 
 def main() -> int:
@@ -492,10 +534,13 @@ def main() -> int:
                 exclude_prefixes=args.exclude,
                 maintenance_lock=args.maintenance_lock,
             )
-        print(json.dumps(res, ensure_ascii=False, indent=2))
+        _report(res, sys.stdout)
         return 0 if res.get("ok", True) else 1
+    except KeyboardInterrupt:
+        _report({"ok": False, "cancelled": True, "error": "操作已中断，请核对已完成的操作"}, sys.stderr)
+        return 130
     except Exception as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2), file=sys.stderr)
+        _report({"ok": False, "error": str(exc)}, sys.stderr)
         return 2
 
 
