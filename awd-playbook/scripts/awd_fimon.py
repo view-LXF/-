@@ -97,6 +97,11 @@ def _load_manifest(state_dir: Path, version: str) -> Dict[str, Any]:
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if manifest["version"] != version or manifest["file_count"] != len(manifest["files"]):
         raise ValueError("基线版本或文件数量与清单不一致")
+    if "posix_modes" in manifest:
+        modes = manifest["posix_modes"]
+        if (not isinstance(modes, dict) or modes.keys() != manifest["files"].keys()
+                or any(type(mode) is not int or not 0 <= mode <= 0o7777 for mode in modes.values())):
+            raise ValueError("基线的文件权限记录不完整或无效")
     for rel in manifest["files"]:
         _relative_path(rel)
     return manifest
@@ -117,31 +122,58 @@ def _require_unchanged(web: Path, rel: str, observed: str) -> None:
 
 
 def _restore(files: Path, web: Path, rel: str, expected: str, observed: Optional[str],
-             can_write: Callable[[], bool]) -> bool:
+             can_write: Callable[[], bool], expected_mode: Optional[int]) -> bool:
     source = _plain_path(files, rel)
     dst = _plain_path(web, rel)
     if not source.is_file() or not is_within_root(source, files):
         raise ValueError("基线副本不可用")
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    info = source.stat()
+    mode = stat.S_IMODE(info.st_mode)
+    if expected_mode is not None and mode != expected_mode:
+        raise ValueError("基线副本权限发生变化，中止恢复")
+    # Path.mkdir(parents=True) uses the default mode for intermediate directories.
+    for parent in reversed(dst.relative_to(web).parents):
+        if parent.parts:
+            (web / parent).mkdir(mode=0o700, exist_ok=True)
     # Verify the exact bytes being installed. Avoid truncating a live file on copy failure.
     with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as tmp:
         staged = Path(tmp.name)
     try:
-        shutil.copy2(source, staged)
+        # Apply permissions only after verification. In particular, a read-only
+        # Windows backup must not leave an undeletable temporary file on failure.
+        shutil.copyfile(source, staged)
+        os.utime(staged, ns=(info.st_atime_ns, info.st_mtime_ns))
         if sha256_file(staged) != expected:
             raise ValueError("基线副本完整性不符，中止恢复")
         if observed is not None:
             _require_unchanged(web, rel, observed)
+            if os.name == "posix":
+                live = dst.stat()
+                replacement = staged.stat()
+                if (live.st_uid, live.st_gid) != (replacement.st_uid, replacement.st_gid):
+                    raise PermissionError("替换会改变属主或属组，请人工恢复")
+                mode &= live.st_mode
         if not can_write():
             return False
+        os.chmod(staged, mode & 0o777)
         if observed is None:
-            # Publish only if still missing. Never overwrite a concurrent recreation.
-            os.link(staged, dst)
+            # Windows rename refuses an existing destination. A hard link there
+            # would share the read-only attribute and block temporary cleanup.
+            if os.name == "nt":
+                os.rename(staged, dst)
+            else:
+                os.link(staged, dst)
         else:
             os.replace(staged, dst)
         return True
     finally:
-        staged.unlink(missing_ok=True)
+        try:
+            staged.unlink(missing_ok=True)
+        except PermissionError:
+            if os.name != "nt" or _linked(staged):
+                raise
+            staged.chmod(stat.S_IWRITE)
+            staged.unlink()
 
 
 def _safe_rel_token(rel: str) -> str:
@@ -149,11 +181,9 @@ def _safe_rel_token(rel: str) -> str:
 
 
 def _ensure_private_dir(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(path, 0o700)
-    except OSError:
-        pass
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        raise PermissionError(f"请使用仅当前账户可访问的专用目录，现有权限未修改: {path}")
 
 
 def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixes: List[str]) -> Dict[str, Any]:
@@ -173,6 +203,7 @@ def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixe
     files_copy.mkdir(parents=True, exist_ok=True)
 
     manifest_files: Dict[str, str] = {}
+    posix_modes: Dict[str, int] = {}
     skipped: List[Dict[str, str]] = []
 
     def fail_walk(exc: OSError) -> None:
@@ -206,6 +237,8 @@ def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixe
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(fp, dst)
                 manifest_files[rel_f] = sha256_file(dst)
+                if os.name == "posix":
+                    posix_modes[rel_f] = stat.S_IMODE(dst.stat().st_mode)
 
         manifest = {
             "version": version,
@@ -218,6 +251,8 @@ def init_baseline(web_root: Path, state_dir: Path, version: str, exclude_prefixe
             "files": manifest_files,
             "skipped": skipped,
         }
+        if os.name == "posix":
+            manifest["posix_modes"] = posix_modes
         (stage_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(str(stage_dir), str(ver_dir))
         return manifest
@@ -238,6 +273,8 @@ def approve_baseline(state_dir: Path, version: str) -> Dict[str, Any]:
         fp = _plain_path(files_dir, rel)
         if not fp.is_file() or sha256_file(fp) != expected_sha:
             raise RuntimeError(f"基线副本完整性校验失败，拒绝批准: {rel}")
+        if "posix_modes" in manifest and stat.S_IMODE(fp.stat().st_mode) != manifest["posix_modes"][rel]:
+            raise RuntimeError(f"基线副本权限不一致，拒绝批准: {rel}")
     manifest["approved"] = True
     manifest["approved_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     tmp = mpath.with_name(f".approve_{uuid.uuid4().hex}")
@@ -273,6 +310,7 @@ def scan_once(
 
     files_backup = _plain_path(_version_dir(state_dir, version), "files")
     baseline_files: Dict[str, str] = manifest["files"]
+    modes = manifest.get("posix_modes", {})
     # Only infer directories from listed files. Compare paths using native case rules.
     baseline_paths = {Path(name): name for name in baseline_files}
     baseline_dirs = {parent for name in baseline_paths for parent in name.parents}
@@ -379,7 +417,8 @@ def scan_once(
                 ev = {"kind": "modified", "path": rel_f, "expected_sha256": expected, "actual_sha256": cur_sha, "action": "observed"}
                 if _is_enforceable(rel_f):
                     try:
-                        if _restore(files_backup, real_web, rel_f, expected, cur_sha, _can_write):
+                        if _restore(files_backup, real_web, rel_f, expected, cur_sha, _can_write,
+                                    modes.get(baseline_name)):
                             ev["action"] = "restored"
                     except (OSError, ValueError) as exc:
                         errors.append({"path": rel_f, "stage": "restore_modified", "error": str(exc)})
@@ -394,7 +433,8 @@ def scan_once(
         ev = {"kind": "deleted", "path": rel_f, "expected_sha256": expected_sha, "action": "observed"}
         if _is_enforceable(rel_f):
             try:
-                if _restore(files_backup, real_web, rel_f, expected_sha, None, _can_write):
+                if _restore(files_backup, real_web, rel_f, expected_sha, None, _can_write,
+                            modes.get(rel_f)):
                     ev["action"] = "restored"
             except (OSError, ValueError) as exc:
                 errors.append({"path": rel_f, "stage": "restore_deleted", "error": str(exc)})

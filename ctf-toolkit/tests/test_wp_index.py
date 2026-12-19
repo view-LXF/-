@@ -33,3 +33,26 @@ class IndexTests(unittest.TestCase):
             with self.subTest(item=item):
                 self.assertTrue(check_response(INDEX + "\n" + item))
         self.assertTrue(check_response(INDEX + "\n按发车时间排序", no_spoilers=True))
+
+    def test_example_tables_do_not_count_as_results(self):
+        for example in ("\x60\x60\x60markdown\n" + INDEX + "\n\x60\x60\x60",
+                        "  ~~~~md\n~~~\n" + INDEX + "\n  ~~~~",
+                        "\n".join("    " + line for line in INDEX.splitlines())):
+            with self.subTest(example=example):
+                self.assertTrue(check_response(example))
+                self.assertEqual(check_response(example + "\n\n" + INDEX), [])
+        self.assertTrue(check_response(INDEX + "\n\n\x60\x60\x60\nflag{example}\n\x60\x60\x60"))
+
+    def test_only_active_status_code_counts(self):
+        for status in ("~~UNKNOWN~~", "并非 UNKNOWN", "UNKNOWN2", "UNKNOWN / ACCEPTED"):
+            with self.subTest(status=status):
+                self.assertTrue(check_response(INDEX.replace("UNKNOWN", status)))
+        self.assertEqual(check_response(INDEX.replace("UNKNOWN", "**UNKNOWN**")), [])
+
+    def test_empty_evidence_cell_is_not_a_missing_status(self):
+        self.assertEqual(check_response(INDEX.replace(" | 赛后补记 |", "||")), [])
+        self.assertTrue(check_response(INDEX.replace("UNKNOWN", "")))
+
+    def test_ambiguous_column_is_not_silently_chosen(self):
+        invalid = INDEX.replace("依据", "平台状态").replace("赛后补记", "ACCEPTED")
+        self.assertTrue(check_response(invalid))

@@ -1,6 +1,7 @@
 """Regression tests for the single-pass defensive file monitor."""
 import json
 import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -100,13 +101,14 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual([event["kind"] for event in result["events"]], ["type_conflict"])
 
     def during_restore(self, callback):
-        copy = monitor.shutil.copy2
+        copy = monitor.shutil.copyfile
 
-        def copy_then_change(source, staged):
-            copy(source, staged)
+        def copy_then_change(source, staged, **kwargs):
+            result = copy(source, staged, **kwargs)
             callback()
+            return result
 
-        with patch.object(monitor.shutil, "copy2", copy_then_change):
+        with patch.object(monitor.shutil, "copyfile", copy_then_change):
             return self.enforce()
 
     def test_lock_appears_after_staging(self):
@@ -183,19 +185,102 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             monitor.approve_baseline(self.state, "v1")
 
-    def test_missing_file_on_storage_without_hard_links(self):
+    def test_missing_file_when_exclusive_publication_fails(self):
         self.page.unlink()
-        with patch.object(os, "link", side_effect=OSError("unsupported")):
+        method = "rename" if os.name == "nt" else "link"
+        with patch.object(os, method, side_effect=OSError("unsupported")):
             result = self.enforce()
         self.assertFalse(result["ok"])
         self.assertEqual(result["errors"][0]["stage"], "restore_deleted")
         self.assertEqual(list(self.page.parent.iterdir()), [])
+
+    def test_snapshot_without_mode_map_remains_readable(self):
+        manifest = self.state / "baselines/v1/manifest.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data.pop("posix_modes", None)
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        monitor.approve_baseline(self.state, "v1")
+        self.page.write_bytes(b"edit")
+        self.assertTrue(self.enforce()["ok"])
+        self.assertEqual(self.page.read_bytes(), b"original")
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only attribute")
+    def test_read_only_restore_cleans_up_staging_file(self):
+        self.page.chmod(stat.S_IREAD)
+        monitor.init_baseline(self.site, self.state, "v2", [])
+        monitor.approve_baseline(self.state, "v2")
+        self.page.chmod(stat.S_IWRITE)
+        self.page.unlink()
+        result = monitor.scan_once(self.site, self.state, "v2", "enforce", ["app"])
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(list(self.page.parent.iterdir()), [self.page])
+        self.assertEqual(self.page.read_bytes(), b"original")
+        self.assertFalse(self.page.stat().st_mode & stat.S_IWRITE)
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only attribute")
+    def test_bad_read_only_backup_leaves_no_temp_file(self):
+        self.page.write_bytes(b"changed")
+        backup = self.state / "baselines/v1/files/app/page.txt"
+        backup.write_bytes(b"damaged")
+        backup.chmod(stat.S_IREAD)
+        result = self.enforce()
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.page.read_bytes(), b"changed")
+        self.assertEqual(list(self.page.parent.iterdir()), [self.page])
 
     def test_copy_failure_cannot_publish_incomplete_baseline(self):
         with patch.object(monitor.shutil, "copy2", side_effect=OSError("copy failed")):
             with self.assertRaises(OSError):
                 monitor.init_baseline(self.site, self.state, "v2", [])
         self.assertEqual([p.name for p in (self.state / "baselines").iterdir()], ["v1"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_restore_does_not_widen_existing_permissions(self):
+        self.page.chmod(0o644)
+        monitor.init_baseline(self.site, self.state, "v2", [])
+        monitor.approve_baseline(self.state, "v2")
+        self.page.write_bytes(b"new data")
+        self.page.chmod(0o600)
+        result = monitor.scan_once(self.site, self.state, "v2", "enforce", ["app"])
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(self.page.read_bytes(), b"original")
+        self.assertEqual(stat.S_IMODE(self.page.stat().st_mode), 0o600)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_rejected_init_does_not_chmod_existing_state(self):
+        self.state.chmod(0o750)
+        with self.assertRaises((FileExistsError, PermissionError)):
+            monitor.init_baseline(self.site, self.state, "v1", [])
+        self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o750)
+        with self.assertRaises(PermissionError):
+            monitor.init_baseline(self.site, self.state, "v2", [])
+        self.assertFalse((self.state / "baselines/v2").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_recreated_parent_is_private(self):
+        self.page.unlink()
+        self.page.parent.rmdir()
+        result = self.enforce()
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(stat.S_IMODE(self.page.parent.stat().st_mode), 0o700)
+        self.assertEqual(self.page.read_bytes(), b"original")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_backup_permission_change_cannot_broaden_restoration(self):
+        self.page.chmod(0o600)
+        monitor.init_baseline(self.site, self.state, "v2", [])
+        backup = self.state / "baselines/v2/files/app/page.txt"
+        backup.chmod(0o644)
+        with self.assertRaises(RuntimeError):
+            monitor.approve_baseline(self.state, "v2")
+        backup.chmod(0o600)
+        monitor.approve_baseline(self.state, "v2")
+        self.page.unlink()
+        backup.chmod(0o644)
+        result = monitor.scan_once(self.site, self.state, "v2", "enforce", ["app"])
+        self.assertFalse(result["ok"])
+        self.assertFalse(self.page.exists())
+        self.assertEqual(list(self.page.parent.iterdir()), [])
 
     def test_unreadable_directory_is_not_a_deletion(self):
         original = os.scandir
